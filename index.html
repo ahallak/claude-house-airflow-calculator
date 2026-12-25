@@ -786,6 +786,10 @@ function loadParts(r,E,c,W,k,mode){
   return {walls:sum(E.walls,w=>w.UA)*(set-to)+E.UAgar*(set-gar),windows:(E.UAwin+E.UAdoor)*(set-to),sun:0,ceiling:E.UAceil*(set-to-4),floor:sum(E.floors,q=>q.UA*(set-ftmp(q.key)))+E.UAbg*(set-52),air:1.08*c.inf*(set-to),people:0};
 }
 const capC=T=>H.settings.tons*12000*clamp(1+0.008*(95-T),0.8,1.12);
+// compressor output shifts a little with the air across the coil; ratings assume about 400 cfm per ton
+const airX=B=>clamp(B/(400*Math.max(0.5,H.settings.tons)),0.5,1.5);
+const airCapF=(mode,B)=>!(B>0)?1:mode==='cool'?clamp(1+0.15*(airX(B)-1),0.9,1.05):clamp(1+0.12*(airX(B)-1),0.92,1.04);
+const airShr=(shr,B)=>!(B>0)?shr:clamp(shr+0.2*(airX(B)-1),shr-0.08,0.95);
 // heat pump heating output: straight lines through its ratings at 5, 17 and 47°F
 function hpPts(){const st=H.settings,n=st.tons*12000;if(st.hpType==='custom'&&st.hp47>0)return [[5,+st.hp5>0?+st.hp5:0.44*st.hp47],[17,+st.hp17>0?+st.hp17:0.6*st.hp47],[47,+st.hp47]];if(st.hpType==='cold')return [[5,0.9*n],[17,n],[47,1.1*n]];return [[5,n*(0.6-12*0.4/30)],[17,0.6*n],[47,n]];}
 function hpCap(T){const [a,b,c]=hpPts();let v;
@@ -808,7 +812,7 @@ function fanFlow(it,G){if(!it.fan)return {Q:0,dp:0,free:0};const dst=roomById(it
   for(const q of H.items)if(q.kind==='return'&&ids.has(q.roomId))free+=retArea(q.sz)*0.5;
   const Qn=Math.min(it.fan,CAP[it.size]*1.5);let Q=Qn;for(let i=0;i<12;i++){const dp=3*Math.pow(Q/(1.8*Math.max(free,1)),2);Q=0.5*Q+0.5*Qn*clamp(1-dp/40,0.15,1);}
   return {Q,dp:3*Math.pow(Q/(1.8*Math.max(free,1)),2),free};}
-function blowerOf(mode){const st=H.settings;if(st.system==='none')return 0;const c=st.blowerCool>0?+st.blowerCool:st.tons*400;if(mode==='cool'||st.system==='heatpump')return c;return st.blowerHeat>0?+st.blowerHeat:clamp(Math.round(st.furnaceOut/(1.08*48)/10)*10,400,c*1.1);}
+function blowerOf(mode){const st=H.settings;if(st.system==='none')return 0;const c=st.blowerCool>0?+st.blowerCool:st.tons*400;if(mode==='cool')return c;if(st.system==='heatpump')return st.blowerHeat>0?+st.blowerHeat:c;return st.blowerHeat>0?+st.blowerHeat:clamp(Math.round(st.furnaceOut/(1.08*48)/10)*10,400,c*1.1);}
 function ductLeakFrac(loc,kind){const L=LEAK[H.settings.ductLeak]||LEAK.average;if(!loc||loc==='conditioned'||loc==='closet')return 0;return L[kind]*(loc==='basement'?0.5:1);}
 
 /* ================= airflow ================= */
@@ -902,7 +906,7 @@ function simulate(mode,cond,env,co,W,AF,G){
     if((on||st.fan==='on')&&blower>0&&N){if(rec&&on)onMin[k]++;
       let Tr=0;if(arrT>0){for(const a of arr)Tr+=a.f*T[a.i];Tr/=arrT;}else{for(let i=0;i<N;i++)Tr+=T[i];Tr/=N;}
       const Tre=(1-rl)*Tr+rl*ambT(rWhere,W,k,Tr);let Ts=Tre;
-      if(on){if(cool)Ts=Math.max(42,Tre-capC(Tout)*SHR/(1.08*blower));else{const Q=hp?hpCap(Tout)+(auxOn?st.auxKw*3412:0):st.furnaceOut;Ts=Math.min(165,Tre+Q/(1.08*blower));}}
+      if(on){if(cool)Ts=Math.max(42,Tre-capC(Tout)*airCapF('cool',blower)*airShr(SHR,blower)/(1.08*blower));else{const Q=hp?hpCap(Tout)*airCapF('heat',blower)+(auxOn?st.auxKw*3412:0):st.furnaceOut;Ts=Math.min(165,Tre+Q/(1.08*blower));}}
       for(const g of regs){const Ta=ambT(g.amb,W,k,Tr);const Td=g.amb==='conditioned'?Ts:Ta-(Ta-Ts)*g.kx;const d=Td-T[g.i],v=1.08*g.q*d*mixEff(g.mount,mode,d);dQ[g.i]+=v;if(rec){if(tOf[g.i])tOf[g.i].sup[k]+=v/10;const sv=cool?-v:v;g.acc[k]+=sv/10;if(on){g.onq[k]+=sv;g.loss[k]+=1.08*(g.q*Math.abs(Ts-Td)+g.lq*Math.abs(Ts-T[g.i]));}}}
       for(const t of trans){const v=1.08*t.q*(T[t.i]-T[t.j]);dQ[t.j]+=v;if(rec&&tOf[t.j]&&zOf[t.i]!==zOf[t.j])nbAdd(tOf[t.j],zOf[t.i],k,-v/10);}
       if(extraInf>0)for(let i=0;i<N;i++){const v=1.08*extraInf*vol[i]/volT*(Tout-T[i]);dQ[i]+=v;if(rec&&tOf[i])tOf[i].env[k]-=v/10;}
@@ -926,7 +930,7 @@ function ductLoss(mode,W,AF){
   if(!blower||!AF.regs.length)return 0;
   const ahu=H.items.find(i=>i.kind==='ahu'),rW=ahu?ahu.where:'closet',rl=ductLeakFrac(rW,'r');
   const Tre=(1-rl)*set+rl*ambT(rW,W,k,set);const hp=st.system==='heatpump';
-  const gross=cool?capC(W.tout[k])*(MOIST[st.moist]||MOIST.mixed).shr:(hp?hpCap(W.tout[k]):st.furnaceOut);
+  const gross=cool?capC(W.tout[k])*airCapF('cool',blower)*airShr((MOIST[st.moist]||MOIST.mixed).shr,blower):(hp?hpCap(W.tout[k])*airCapF('heat',blower):st.furnaceOut);
   const Ts=cool?Tre-gross/(1.08*blower):Tre+gross/(1.08*blower);let del=0;
   for(const g of AF.regs){const amb=ductLocOf(g.it,g.r);const UA=amb==='conditioned'?0:Math.PI*(g.it.size/12)*g.len/(st.ductR+0.7);
     const Ta=ambT(amb,W,k,set);const Td=UA?Ta-(Ta-Ts)*Math.exp(-UA/(1.08*Math.max(g.del,5))):Ts;del+=1.08*g.del*Math.abs(Td-set);}
@@ -1003,15 +1007,16 @@ function equipment(m){
   const beds=m.czones.filter(Z=>Z.r.type==='bedroom'||Z.r.type==='primary').length,occ=Math.max(2,beds+1);
   const infT=sum(cond,r=>c.co[r.id].inf),lat=0.68*infT*(MOIST[st.moist]||MOIST.mixed).gr+200*occ;
   const central=st.system!=='none',heads=H.items.filter(i=>i.kind==='mini'&&isCond(roomById(i.roomId))),mCool=sum(heads,it=>miniCool(it,st.summerOut)),mHeat=sum(heads,it=>miniHeat(it,st.winterOut));
-  const sens=c.block,coolNeed=(sens+lat)/(1-c.dl),cCool=central?capC(st.summerOut):0,coolCap=cCool+mCool;
-  const heatLoss=h.tot,heatNeed=heatLoss/(1-h.dl),hpAt=hp&&central?hpCap(st.winterOut):0,auxAt=st.auxBelow==null||st.winterOut<=st.auxBelow?st.auxKw*3412:0,cHeat=central?(hp?hpAt+auxAt:st.furnaceOut):0,heatCap=cHeat+mHeat;
+  const fC=airCapF('cool',c.AF.blower),fH=hp?airCapF('heat',h.AF.blower):1;
+  const sens=c.block,coolNeed=(sens+lat)/(1-c.dl),cCool=central?capC(st.summerOut)*fC:0,coolCap=cCool+mCool;
+  const heatLoss=h.tot,heatNeed=heatLoss/(1-h.dl),hpAt=hp&&central?hpCap(st.winterOut)*fH:0,auxAt=st.auxBelow==null||st.winterOut<=st.auxBelow?st.auxKw*3412:0,cHeat=central?(hp?hpAt+auxAt:st.furnaceOut):0,heatCap=cHeat+mHeat;
   let bp=null;
   const dT0=Math.max(1,st.winterIn-st.winterOut),hz=m.czones.map(Z=>{const hs=heads.filter(it=>Z.parts.some(p=>p.id===it.roomId));let L=sum(Z.parts,p=>h.loads[p.id].total);if(hs.length&&h.sim.mini){const K=h.W.K;for(let k=0;k<K;k++)L=Math.max(L,sum(hs,it=>h.sim.mini.get(it.id)?.q[k]||0));}return {L,hs};}).filter(z=>z.hs.length);
   const left=T=>{const f=Math.max(0,(st.winterIn-T)/dT0);return Math.max(0,heatLoss*f-sum(hz,z=>Math.min(z.L*f,sum(z.hs,it=>miniHeat(it,T)))));};
   const hpNeed=left(st.winterOut)/(1-h.dl);
-  if(hp&&central&&heatLoss>0){const f=T=>hpCap(T)-left(T)/(1-h.dl);
+  if(hp&&central&&heatLoss>0){const f=T=>hpCap(T)*fH-left(T)/(1-h.dl);
     let lo=-30,hi=65;if(f(lo)>0)bp=lo;else if(f(hi)<0)bp=hi;else{for(let i=0;i<40;i++){const md=(lo+hi)/2;if(f(md)>0)hi=md;else lo=md;}bp=(lo+hi)/2;}}
-  return {sens,lat,coolNeed,coolCap,heatLoss,heatNeed,hpNeed,heatCap,hpAt,auxAt,bp,occ,central,heads:heads.length,mCool,mHeat,cCool,cHeat};
+  return {sens,lat,coolNeed,coolCap,heatLoss,heatNeed,hpNeed,heatCap,hpAt,auxAt,bp,occ,central,heads:heads.length,mCool,mHeat,cCool,cHeat,fC,fH};
 }
 function causes(Z,mode,d){
   const z=zStat(d,Z);const p=z.parts,tot=Math.max(1,z.load);
@@ -1064,6 +1069,7 @@ function findIssues(m){
   else if(eq.bp!=null&&eq.bp>st.winterOut){const short=eq.hpAt+eq.auxAt<eq.hpNeed;
     add({sev:short?3:1,s:'heat',t:`Below about ${Math.round(eq.bp)}°F the heat pump needs backup heat`,b:`At ${st.winterOut}°F it makes about ${num(eq.hpAt)} Btu/h against ${num(eq.hpNeed)} the house needs from it, counting duct losses${eq.heads?' and leaving out what the mini-splits cover':''}. ${short?(st.auxKw>0&&!eq.auxAt?`Backup heat is set to stay off above ${st.auxBelow}°F, so it falls short until then.`:st.auxKw>0?'Even with the backup strips it falls short: add backup heat, or check that its capacity under House matches your model’s spec sheet.':'It has no backup heat, so the house falls behind. If your model holds more heat in the cold, enter its ratings under House → Heating output.'):`The ${st.auxKw} kW backup strips cover the gap, at a higher running cost.`} Heat pump air also comes out at about 90–100°F, so it can feel cool near registers.`});}
   const AFc=m.cool.AF;
+  {const A=m.cool.AF.blowerNom>=m.heat.AF.blowerNom?m.cool.AF:m.heat.AF;if(central&&A.regs.length&&A.supNom<0.85*A.blowerNom)add({sev:A.supNom<0.7*A.blowerNom?3:2,s:'both',t:'Supply runs are too small for the blower',b:`Your supply registers and runs carry about ${num(A.supNom)} cfm comfortably, but the blower ${(A.mode==='cool'?st.blowerCool:st.blowerHeat)>0?'is set to':'normally moves'} ${num(A.blowerNom)}${A.mode==='heat'?' when heating':''}. It ends up moving about ${num(A.blower)} against higher pressure, which is louder, pushes more air out of any duct leaks and wastes fan power. Add a supply run or two, or use larger runs.${(A.mode==='cool'||st.system==='heatpump')&&A.supNom/st.tons>=320?` Or lower the airflow setting in House settings to about ${num(Math.round(A.supNom/25)*25)} cfm.`:''}`,a:[{l:'Add a supply',tool:'supply'}]});}
   if(rets.length&&AFc.retCap<0.9*AFc.blowerNom){const needA=(AFc.blowerNom-AFc.retCap)/2,sz=RET_SIZES.find(s=>retArea(s)>=needA)||'24x30';
     add({sev:AFc.retCap<0.7*AFc.blowerNom?3:2,s:'both',t:'Return grilles are too small for the blower',b:`Your returns pass about ${num(AFc.retCap)} cfm quietly, but the blower is built for ${num(AFc.blowerNom)}. That chokes airflow to every room, makes grilles whistle and raises bills. Add about ${Math.round(needA)} sq in of return grille (for example one ${sz.replace('x','″ × ')}″), ideally on the floor or in the rooms that run hot or cold.${rets.some(q=>q.rd&&rdCap(q.rd)<retArea(q.sz)*2)?' Some returns are held back by the small duct behind them, so a bigger grille alone won’t help those.':''}`});}
   for(const it of rets){const a=Math.max(m.cool.AF.arr.get(it.roomId)||0,m.heat.AF.arr.get(it.roomId)||0)/Math.max(1,rets.filter(q=>q.roomId===it.roomId).length);const fpm=a/(retArea(it.sz)/144*0.75);
@@ -1911,7 +1917,7 @@ function pSeasons(){
   <div class="br"><span>Heat needed</span><span class="bt"><i style="width:${clamp(eq.heatNeed/Math.max(eq.heatNeed,eq.heatCap)*100,0,100)}%;background:var(--cool)"></i></span><span>${num(eq.heatNeed/1000)}k</span></div>
   <div class="br"><span>${!eq.central?'Mini-splits':eq.heads?(st.system==='heatpump'?'Heat pump + heads':'Furnace + heads'):st.system==='heatpump'?'Heat pump + backup':'Furnace delivers'}</span><span class="bt"><i style="width:${clamp(eq.heatCap/Math.max(eq.heatNeed,eq.heatCap)*100,0,100)}%;background:var(--ink)"></i></span><span>${num(eq.heatCap/1000)}k</span></div></div>
   <p class="note">Needs include about ${pct(M.cool.dl)} duct loss in summer and ${pct(M.heat.dl)} in winter, plus ${num(eq.lat)} Btu/h of moisture removal. These are estimates, not a Manual J.</p>
-  ${st.system==='heatpump'?`<h3>Heat pump balance point</h3><svg class="chart" id="hpchart" role="img" aria-label="Heat pump capacity versus house heat loss"></svg><p class="note">${eq.bp!=null?`Below about ${Math.round(eq.bp)}°F outside, the house loses heat faster than the heat pump alone can make it, and backup heat kicks in.`:''}</p>`:''}`;
+  ${st.system==='heatpump'?`<h3>Heat pump balance point</h3><svg class="chart" id="hpchart" role="img" aria-label="Heat pump capacity versus house heat loss"></svg><p class="note">${eq.bp!=null?`Below about ${Math.round(eq.bp)}°F outside, the house loses heat faster than the heat pump alone can make it, and backup heat kicks in.`:''}${Math.abs((eq.fH||1)-1)>0.004?` Output is ${eq.fH>1?'up':'down'} about ${Math.abs(Math.round((eq.fH-1)*1000)/10)}% from its rating because about ${num(M.heat.AF.blower/st.tons)} cfm per ton crosses the coil instead of 400.`:''}</p>`:''}`;
 }
 function drawDayChart(){
   const el=$('#daychart');if(!el||!M)return;const md=M[ui.mode],S=md.sim,w=el.clientWidth||340,h=el.clientHeight||220,pl=34,pr=8,pt=10,pb=24;
@@ -1931,14 +1937,14 @@ function drawDayChart(){
 function drawHpChart(){
   const el=$('#hpchart');if(!el||!M)return;const st=H.settings,eq=M.eq,w=el.clientWidth||340,h=el.clientHeight||220,pl=44,pr=10,pt=10,pb=26;
   const t0=Math.min(st.winterOut-5,0),t1=60,UA=eq.hpNeed/Math.max(1,st.winterIn-st.winterOut);
-  const loss=T=>Math.max(0,UA*(st.winterIn-T)),cap=T=>hpCap(T);let hi=Math.max(loss(t0),cap(t1))*1.05;
+  const loss=T=>Math.max(0,UA*(st.winterIn-T)),cap=T=>hpCap(T)*(eq.fH||1);let hi=Math.max(loss(t0),cap(t1))*1.05;
   const X=T=>pl+(T-t0)/(t1-t0)*(w-pl-pr),Y=v=>pt+(1-v/hi)*(h-pt-pb);let o='';
   for(let v=0;v<=hi;v+=hi>60000?20000:10000)o+=`<line x1="${pl}" x2="${w-pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${pl-6}" y="${Y(v)}" font-size="12" fill="var(--mute)" text-anchor="end" dominant-baseline="central" style="stroke:none">${v/1000}k</text>`;
   for(let T=Math.ceil(t0/10)*10;T<=t1;T+=10)o+=`<text x="${X(T)}" y="${h-7}" font-size="12" fill="var(--mute)" text-anchor="middle" style="stroke:none">${T}°F</text>`;
   let a='',b='';for(let T=t0;T<=t1;T+=1){a+=(T===t0?'M':'L')+X(T).toFixed(1)+' '+Y(loss(T)).toFixed(1);b+=(T===t0?'M':'L')+X(T).toFixed(1)+' '+Y(cap(T)).toFixed(1);}
   o+=`<path d="${a}" fill="none" stroke="var(--cool)" stroke-width="2.2"/><path d="${b}" fill="none" stroke="var(--ink)" stroke-width="2.2"/>`;
   o+=`<text x="${X(t0)+6}" y="${Y(loss(t0))+14}" font-size="12" fill="var(--cool)" style="stroke:none">House heat loss</text><text x="${X(t1)-6}" y="${Y(cap(t1))-8}" font-size="12" fill="var(--ink)" text-anchor="end" style="stroke:none">Heat pump output</text>`;
-  for(const [T,c] of hpPts())if(T>=t0&&T<=t1)o+=`<circle cx="${X(T)}" cy="${Y(c)}" r="3.5" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.6"/>`;
+  for(const [T,c] of hpPts())if(T>=t0&&T<=t1)o+=`<circle cx="${X(T)}" cy="${Y(c*(eq.fH||1))}" r="3.5" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.6"/>`;
   if(st.auxBelow!=null&&st.auxBelow>t0&&st.auxBelow<t1)o+=`<line x1="${X(st.auxBelow)}" x2="${X(st.auxBelow)}" y1="${pt}" y2="${h-pb}" stroke="var(--mute)" stroke-dasharray="4 4"/><text x="${X(st.auxBelow)+4}" y="${pt+12}" font-size="12" fill="var(--mute)" style="stroke:none">backup allowed below</text>`;
   if(eq.bp!=null&&eq.bp>t0&&eq.bp<t1)o+=`<circle cx="${X(eq.bp)}" cy="${Y(cap(eq.bp))}" r="5" fill="#ff4f00"/>`;
   el.setAttribute('viewBox',`0 0 ${w} ${h}`);el.innerHTML=o;
@@ -1967,7 +1973,8 @@ function pHouse(){
    ${st.system==='none'?'<p class="note">No furnace, AC or ducts. Each room gets its own mini-split head; pick Mini-split in the toolbar to add one. Transfer ducts can share a head’s air with rooms that don’t have one.</p>':st.system==='furnace'?fld('Furnace output, Btu/h (input × efficiency)',inp('set','s','furnaceOut',st.furnaceOut,'num','min="10000" max="200000" step="1000"')):(()=>{const p=hpPts().map(q=>Math.round(q[1]/100)*100);return `<div class="g2">${fld('Heating output',sel('set','s','hpType',HPTYPES,st.hpType))}${fld('Backup strip heat, kW',inp('set','s','auxKw',st.auxKw,'num','min="0" max="30" step="1"'))}</div>
    ${st.hpType==='custom'?`<div class="g3">${fld('Btu/h at 47°F',inp('set','s','hp47',p[2],'num','min="3000" max="90000" step="100"'))}${fld('Btu/h at 17°F',inp('set','s','hp17',p[1],'num','min="0" max="90000" step="100"'))}${fld('Btu/h at 5°F',inp('set','s','hp5',p[0],'num','min="0" max="90000" step="100"'))}</div><p class="small">Use the maximum heating capacity from your model’s spec sheet or its NEEP cold-climate listing. Output in between follows straight lines through these points.</p>`:`<p class="small">Makes about ${num(p[2])} Btu/h at 47°F, ${num(p[1])} at 17°F and ${num(p[0])} at 5°F. Pick “Spec sheet” to enter your model’s numbers.</p>`}
    ${fld('Allow backup heat only below, °F',inp('set','s','auxBelow',st.auxBelow??'','tl','min="-20" max="60" placeholder="Whenever it’s needed"'))}`;})()}
-   ${st.system==='none'?'':`<div class="g3">${fld('Cooling airflow, cfm (0 = auto)',inp('set','s','blowerCool',st.blowerCool,'num','min="0" max="3000" step="25"'))}${st.system==='furnace'?fld('Heating airflow, cfm (0 = auto)',inp('set','s','blowerHeat',st.blowerHeat,'num','min="0" max="3000" step="25"')):''}${fld('Fan',sel('set','s','fan',{auto:'Auto',on:'On all the time'},st.fan))}</div>`}</div></div>
+   ${st.system==='none'?'':`<div class="g2">${fld('Cooling airflow, cfm',inp('set','s','blowerCool',st.blowerCool,'num','min="0" max="3000" step="25"'))}${fld('Heating airflow, cfm',inp('set','s','blowerHeat',st.blowerHeat,'num','min="0" max="3000" step="25"'))}</div><p class="small" style="margin-top:-4px">0 means automatic${st.system==='heatpump'?': 400 cfm per ton for cooling, and heating uses the cooling airflow':''}.</p>${M?(()=>{const c=M.cool.AF,h=M.heat.AF,held=[c,h].some(a=>a.blower<0.95*a.blowerNom),pt=a=>num(a.blower/st.tons);
+     return `<p class="small">Actually moving about ${num(c.blower)} cfm in summer (${pt(c)} per ton) and ${num(h.blower)} in winter${st.system==='heatpump'?` (${pt(h)} per ton)`:''}.${held?' Your supply runs or returns hold it below the setting.':''} ${st.system==='heatpump'?'Heat pumps are rated at about 400 cfm per ton. More air gives slightly more capacity but cooler air at the registers in winter and less dehumidifying in summer, and the ducts lose more if they leak.':'AC is rated at about 400 cfm per ton. More air gives slightly more cooling but less dehumidifying. Furnace output doesn’t change with airflow; more air just comes out cooler.'}</p>`;})():''}<div class="g2">${fld('Fan',sel('set','s','fan',{auto:'Auto',on:'On all the time'},st.fan))}</div>`}</div></div>
   ${st.system==='none'?'':`<div class="sec"><h3>Ducts</h3><div class="g2">${fld('Duct insulation',sel('set','s','ductR',{4:'R-4',6:'R-6',8:'R-8'},st.ductR,'num'))}${fld('Duct sealing',sel('set','s','ductLeak',LEAK,st.ductLeak))}</div></div>`}
   <div class="sec"><h3>Floors</h3>${fs.slice().reverse().map(f=>`<div class="box"><div class="stack-f">${fld('Name',inp('floor',f.id,'name',f.name,'str'))}
    ${fld('This level is',sel('floor',f.id,'lvl',LVL,f.grade?'grade':f.kind))}
