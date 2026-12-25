@@ -867,7 +867,8 @@ function simulate(mode,cond,env,co,W,AF,G){
   const B=new Float64Array(N),C=new Float64Array(N),T=new Float64Array(N).fill(set),dQ=new Float64Array(N),vol=new Float64Array(N);
   cond.forEach((r,i)=>{const e=env[r.id];B[i]=co[r.id].B;C[i]=Math.max(200,0.018*e.vol+6*e.area);vol[i]=e.vol;});
   const volT=sum([...vol])||1;
-  const regs=AF.regs.filter(g=>ix.has(g.r.id)).map(g=>{const amb=ductLocOf(g.it,g.r);const UA=amb==='conditioned'?0:Math.PI*(g.it.size/12)*g.len/(st.ductR+0.7);return {i:ix.get(g.r.id),q:g.del,kx:Math.exp(-UA/(1.08*Math.max(g.del,5))),amb,mount:g.it.mount};});
+  const regs=AF.regs.filter(g=>ix.has(g.r.id)).map(g=>{const amb=ductLocOf(g.it,g.r);const UA=amb==='conditioned'?0:Math.PI*(g.it.size/12)*g.len/(st.ductR+0.7);return {id:g.it.id,i:ix.get(g.r.id),q:g.del,lq:g.cfm-g.del,kx:Math.exp(-UA/(1.08*Math.max(g.del,5))),amb,mount:g.it.mount,acc:new Float32Array(K),onq:new Float32Array(K),loss:new Float32Array(K)};});
+  const onMin=new Float32Array(K);
   const trans=[...AF.flows.values()].filter(f=>ix.has(f.from)&&ix.has(f.to)).map(f=>({i:ix.get(f.from),j:ix.get(f.to),q:f.f}));
   const mixE=G.edges.filter(e=>ix.has(e.a)&&ix.has(e.b)&&!e.closed).map(e=>({id:e.id,a:ix.get(e.a),b:ix.get(e.b),kind:e.kind,w:e.w,A:e.kind==='xfer'?e.free/144:0,dz:e.kind==='xfer'?(G.Z[roomById(e.b).floorId]??0)-(G.Z[roomById(e.a).floorId]??0):0}));
   const xq=new Map(mixE.filter(e=>e.kind==='xfer').map(e=>[e.id,new Float32Array(K)]));
@@ -898,11 +899,11 @@ function simulate(mode,cond,env,co,W,AF,G){
     else{if(!on&&tt<set-0.5&&since>=5){on=true;since=0;if(rec)cycles++;}else if(on&&tt>set+0.5&&since>=5){on=false;since=0;}}
     const auxOn=hp&&!cool&&on&&tt<set-2&&(st.auxBelow==null||W.tout[k]<=st.auxBelow);
     const Tout=W.tout[k];dQ.fill(0);
-    if((on||st.fan==='on')&&blower>0&&N){
+    if((on||st.fan==='on')&&blower>0&&N){if(rec&&on)onMin[k]++;
       let Tr=0;if(arrT>0){for(const a of arr)Tr+=a.f*T[a.i];Tr/=arrT;}else{for(let i=0;i<N;i++)Tr+=T[i];Tr/=N;}
       const Tre=(1-rl)*Tr+rl*ambT(rWhere,W,k,Tr);let Ts=Tre;
       if(on){if(cool)Ts=Math.max(42,Tre-capC(Tout)*SHR/(1.08*blower));else{const Q=hp?hpCap(Tout)+(auxOn?st.auxKw*3412:0):st.furnaceOut;Ts=Math.min(165,Tre+Q/(1.08*blower));}}
-      for(const g of regs){const Ta=ambT(g.amb,W,k,Tr);const Td=g.amb==='conditioned'?Ts:Ta-(Ta-Ts)*g.kx;const d=Td-T[g.i],v=1.08*g.q*d*mixEff(g.mount,mode,d);dQ[g.i]+=v;if(rec&&tOf[g.i])tOf[g.i].sup[k]+=v/10;}
+      for(const g of regs){const Ta=ambT(g.amb,W,k,Tr);const Td=g.amb==='conditioned'?Ts:Ta-(Ta-Ts)*g.kx;const d=Td-T[g.i],v=1.08*g.q*d*mixEff(g.mount,mode,d);dQ[g.i]+=v;if(rec){if(tOf[g.i])tOf[g.i].sup[k]+=v/10;const sv=cool?-v:v;g.acc[k]+=sv/10;if(on){g.onq[k]+=sv;g.loss[k]+=1.08*(g.q*Math.abs(Ts-Td)+g.lq*Math.abs(Ts-T[g.i]));}}}
       for(const t of trans){const v=1.08*t.q*(T[t.i]-T[t.j]);dQ[t.j]+=v;if(rec&&tOf[t.j]&&zOf[t.i]!==zOf[t.j])nbAdd(tOf[t.j],zOf[t.i],k,-v/10);}
       if(extraInf>0)for(let i=0;i<N;i++){const v=1.08*extraInf*vol[i]/volT*(Tout-T[i]);dQ[i]+=v;if(rec&&tOf[i])tOf[i].env[k]-=v/10;}
       if(rec&&on){tsup[k]+=Ts;tsN[k]++;}
@@ -918,7 +919,7 @@ function simulate(mode,cond,env,co,W,AF,G){
   for(let k=0;k<K;k++)tsup[k]=tsN[k]?tsup[k]/tsN[k]:NaN;
   for(const a of temps)for(let pass=0;pass<2;pass++){const b=Float32Array.from(a);for(let k=0;k<K;k++)a[k]=0.25*b[(k+K-1)%K]+0.5*b[k]+0.25*b[(k+1)%K];}
   const mfrac=new Float32Array(K);if(heads.length)for(let k=0;k<K;k++){let a=0,b=0;for(const h of heads){a+=h.acc[k];b+=h.cap[k];}mfrac[k]=b>0?a/b:0;}
-  return {temps,run,aux,tsup,cycles,ix,set,ti,mfrac,mini:new Map(heads.map(h=>[h.it.id,{q:h.acc,cap:h.cap}])),fan:new Map(fans.map(f=>[f.it.id,{on:f.on,Q:f.Q}])),xq,flows:trk};
+  return {temps,run,aux,tsup,cycles,ix,set,ti,mfrac,mini:new Map(heads.map(h=>[h.it.id,{q:h.acc,cap:h.cap}])),fan:new Map(fans.map(f=>[f.it.id,{on:f.on,Q:f.Q}])),xq,flows:trk,reg:new Map(regs.map(g=>[g.id,{avg:g.acc,on:g.onq,loss:g.loss}])),onMin};
 }
 function ductLoss(mode,W,AF){
   const st=H.settings,cool=mode==='cool',k=cool?96:36,set=cool?st.summerIn:st.winterIn,blower=AF.blower;
@@ -988,6 +989,9 @@ function headPaths(md,Z,k){const F=md.sim.flows?.get(Z.id);if(!F)return null;con
   const nbr=out.filter(x=>!x.own),show=[...out.filter(x=>x.own),...nbr.slice(0,4)];if(nbr.length>4)show.push({l:`${sg>0?'To':'From'} ${nbr.length-4} other rooms`,v:sum(nbr.slice(4),x=>x.v)});show.sort((a,b)=>b.v-a.v);
   return {rows:show,own:sum(out.filter(x=>x.own),x=>x.v),others:sum(nbr,x=>x.v),help,sup:Math.abs(F.sup[k]),q,cap,heat:sg>0};}
 function zoneSet(md,Z){const hs=H.items.filter(i=>i.kind==='mini'&&Z.parts.some(p=>p.id===i.roomId));return hs.length?headSet(hs[0],md===M?.cool?'cool':'heat'):md.sim.set;}
+// heat a supply register puts into its room (Btu/h, cooling as heat removed), while running and averaged over the hour
+function regHeat(md,id,k){const x=md?.sim?.reg?.get(id);if(!x)return null;let a=0,o=0,l=0,n=0;const h0=Math.floor(k/6)*6;
+  for(let i=h0;i<h0+6;i++){a+=x.avg[i];o+=x.on[i];l+=x.loss[i];n+=md.sim.onMin[i];}return {run:n>0?o/n:0,avg:a/6,loss:n>0?l/n:0,frac:n/60};}
 function headHard(md,Z){const S=md.sim,a=S.temps[S.ix.get(Z.parts[0].id)];let best=-1e9,bk=ui.k;for(let k=0;k<a.length;k++){const dv=md===M.cool?a[k]:-a[k];if(dv>best+0.01){best=dv;bk=k;}}return bk;}
 function pathsHtml(md,Z,k){const p=headPaths(md,Z,k);if(!p||!p.rows.length)return '';const mx=Math.max(1,...p.rows.map(x=>x.v));
   return `<h3>${p.heat?'Where its heat goes':'Where the heat it removes comes from'} at ${hourLabel(k)}</h3><div class="bars">${p.rows.map(x=>`<div class="br"><span>${esc(x.l)}</span><span class="bt"><i style="width:${clamp(x.v/mx*100,0,100)}%;background:var(--${x.own?'ink':p.heat?'heat':'cool'})"></i></span><span>${num(x.v)}</span></div>`).join('')}</div>
@@ -1375,7 +1379,7 @@ function drawItem(it,md,s){
     let sl='';for(let i=-1;i<=1;i++)sl+=hz?`M${x+i*0.4} ${y-0.24}V${y+0.24}`:`M${x-0.24} ${y+i*0.4}H${x+0.24}`;
     const lx=x+(side==='e'?-1:1)*(hz?0:1.05),ly=y+(side==='s'?-1:1)*(hz?1.05:0),anchor=hz?'middle':side==='e'?'end':'start';
     return `<g data-id="${it.id}" class="it${sel}"><circle cx="${x}" cy="${y}" r="${hr}" class="hit"/><rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx=".12" class="sb ${mode}"/><path d="${sl}" class="sl"/>${sel?`<rect x="${x-w/2-0.25}" y="${y-h/2-0.25}" width="${w+0.5}" height="${h+0.5}" rx=".3" class="selo"/>`:''}</g>`+
-      (g&&s>=10?`<text x="${lx}" y="${ly}" class="il" font-size="${fs}" stroke-width="${fs*0.25}" text-anchor="${anchor}" dominant-baseline="central">${Math.round(g.del)}${s>15?' cfm':''}</text>`:'');}
+      (g&&s>=10?`<text x="${lx}" y="${ly}" class="il" font-size="${fs}" stroke-width="${fs*0.25}" text-anchor="${anchor}" dominant-baseline="central">${ui.view==='load'?(()=>{const q=regHeat(md,it.id,ui.k);return q&&q.frac>0.02?(q.run/1000).toFixed(1)+'k'+(s>15?' Btu/h':''):'off';})():Math.round(g.del)+(s>15?' cfm':'')}</text>`:'');}
   if(it.kind==='return'){const [a,b]=it.sz.split('x').map(Number);const L1=Math.max(1.1,b/12),L2=Math.max(0.6,a/12),w=hz?L1:L2,h=hz?L2:L1;
     let ln='';for(let i=1;i<4;i++)ln+=hz?`M${x-w/2} ${y-h/2+i*h/4}H${x+w/2}`:`M${x-w/2+i*w/4} ${y-h/2}V${y+h/2}`;
     const arr=md?md.AF.arr.get(it.roomId)||0:0,n=H.items.filter(q=>q.kind==='return'&&q.roomId===it.roomId).length||1;
@@ -1495,7 +1499,7 @@ function renderOverlays(){
   const lg=$('#legend'),mode=ui.mode,set=mode==='cool'?H.settings.summerIn:H.settings.winterIn;
   if(ui.view==='temp')lg.innerHTML=`<div>Room temperature at ${hourLabel(ui.k)}</div><div class="gb" style="background:linear-gradient(90deg,${tempCol(-6)},${tempCol(0)},${tempCol(6)})"></div><div class="lr"><span>${set-6}°F</span><span>${set}°F set</span><span>${set+6}°F</span></div>`;
   else if(ui.view==='air')lg.innerHTML=`<div>${H.items.some(i=>i.kind==='mini')?'Air or mini-split output':'Air delivered'} vs. what the room needs</div><div class="gb" style="background:linear-gradient(90deg,${rgb(mixc(P.paper,P.short,0.75))},${rgb(P.paper)},${rgb(mixc(P.paper,P.over,0.6))})"></div><div class="lr"><span>50%</span><span>100%</span><span>150%</span></div>`;
-  else lg.innerHTML=`<div>${mode==='cool'?'Peak heat gain':'Design heat loss'} per square foot</div><div class="gb" style="background:linear-gradient(90deg,${rgb(P.paper)},${rgb(mixc(P.paper,P.acc,0.7))})"></div><div class="lr"><span>0</span><span>45+ Btu/h·ft²</span></div>`;
+  else lg.innerHTML=`<div>${mode==='cool'?'Peak heat gain':'Design heat loss'} per square foot</div><div class="gb" style="background:linear-gradient(90deg,${rgb(P.paper)},${rgb(mixc(P.paper,P.acc,0.7))})"></div><div class="lr"><span>0</span><span>45+ Btu/h·ft²</span></div><div class="lr" style="margin-top:4px"><span>Registers show Btu/h while running</span></div>`;
   const tips={mini:'Tap inside a room to place a mini-split head. It snaps to the nearest wall.',xfer:ui.xstart?'Now tap the room the air goes to. Use the level buttons above if it’s on another floor.':'Tap the room the air comes from, then the room it goes to. They can be on different levels.',select:'Tap a room or part to select it, then drag to move it. Right-click for more, like copy, rotate and move to another floor. Drag anywhere else to pan; pinch or scroll to zoom.',room:'Drag to draw a room; edges snap to neighbors. A tap drops a 12′ × 12′ room.',supply:'Tap inside a room to add a supply register.',return:'Tap inside a room to add a return grille.',door:'Tap a wall to add a door. Make it an open archway in the panel.',window:'Tap an outside wall to add a window.',stair:'Tap to place a stair. It links this floor with the one above.',tstat:'Tap a room to put the thermostat there.',ahu:'Tap where the furnace or air handler sits. Duct lengths run from here.'};
   $('#tip').textContent=tips[ui.tool]||'';$('#tip').hidden=ui.tool==='select'&&tipSeen;
   box.className='planbox'+(ui.tool==='select'?'':' tool-place');
@@ -1793,7 +1797,8 @@ function pRoom(r){
     if(xs.length)h+=`<h3>Transfer ducts</h3><div class="plist">${xs.map(i=>{const out=pid.has(i.a.roomId),o=roomById(out?i.b.roomId:i.a.roomId);return `<button class="pbtn" data-act="selsec" data-id="${i.id}">${out?'To':'From'} ${esc(o?.name)}<span>${i.size}″${i.fan?` · ${i.fan} cfm fan`:' · passive'}</span></button>`;}).join('')}</div>`;
     const AF=M[mode].AF;
     if(H.settings.system!=='none'||regs.length||rets.length){h+=`<h3>Air in and out</h3>`;
-    h+=regs.length?`<div class="bars">${regs.map((it,i)=>{const g=AF.regMap.get(it.id);return `<div class="br"><span>Supply ${i+1} · ${it.size}″</span><span class="bt"><i style="width:${clamp((g?.del||0)/Math.max(1,c?.need||1)*100,0,100)}%;background:var(--${mode})"></i></span><span>${Math.round(g?.del||0)} cfm</span></div>`;}).join('')}</div>`:'<p class="small">No supply registers yet.</p>';
+    h+=regs.length?`<div class="bars">${regs.map((it,i)=>{const g=AF.regMap.get(it.id);return `<div class="br"><span>Supply ${i+1} · ${it.size}″</span><span class="bt"><i style="width:${clamp((g?.del||0)/Math.max(1,c?.need||1)*100,0,100)}%;background:var(--${mode})"></i></span><span>${Math.round(g?.del||0)} cfm</span></div>`;}).join('')}</div>${(()=>{if(H.settings.system==='none'||!M?.[mode])return '';const qs=regs.map(it=>regHeat(M[mode],it.id,ui.k)).filter(Boolean);if(!qs.length)return '';const run=sum(qs,q=>q.run),avg=sum(qs,q=>q.avg),loss=sum(qs,q=>q.loss);
+      return `<p class="small" style="margin-top:6px">${qs[0].frac>0.02?`While running, the supplies ${mode==='cool'?'remove':'bring in'} about ${num(run)} Btu/h${loss>50?`, after losing ${num(loss)} in the ducts`:''}. `:''}Averaged over the hour, counting off time: ${num(avg)} Btu/h${c&&c.load>50?`, against the ${num(c.load)} the room needs at its design peak`:''}.</p>`;})()}`:'<p class="small">No supply registers yet.</p>';
     let nx=null;for(const p of parts){const q=AF.next.get(p.id);if(q&&q.e.kind!=='join'){nx=q;break;}}
     h+=`<p class="small" style="margin-top:8px">${rets.length?`Air leaves through ${rets.length>1?'its returns':'its return'}.`:nx?`Air leaves through the ${nx.e.kind==='stair'?'stairs':nx.e.kind==='opening'?'opening':nx.e.closed?'closed door (under the gap)':'open door'} to ${esc(roomById(nx.to)?.name)}.`:'Air has no way back to a return.'}</p>`;}}
   h+=`<div class="btns">${cond?`${H.settings.system!=='none'?`<button class="btn" data-act="addSup" data-id="${r.id}">Add supply</button><button class="btn" data-act="addRet" data-id="${r.id}">Add return</button>`:''}<button class="btn" data-act="addMini" data-id="${r.id}">Add mini-split</button>`:''}<button class="btn" data-act="dup" data-id="${r.id}">Duplicate</button><button class="btn" data-act="rot" data-id="${r.id}">Rotate 90°</button><button class="btn" data-act="mir" data-id="${r.id}">Mirror</button><button class="btn dz" data-act="del" data-id="${r.id}">${multi?'Delete section':'Delete room'}</button></div>`;
@@ -1804,6 +1809,9 @@ function pItem(it){
   if(it.kind==='supply'){const gc=M?.cool.AF.regMap.get(it.id),gh=M?.heat.AF.regMap.get(it.id);
     h=`<h2>Supply register</h2><p class="sub">${esc(r.name)} · ${runLen(it,r)} ft duct run${it.len>0?'':' (estimated)'}</p>
     <div class="stats"><div class="stat"><b style="color:var(--cool)">${Math.round(gc?.del||0)}</b><span>cfm in summer</span></div><div class="stat"><b style="color:var(--heat)">${Math.round(gh?.del||0)}</b><span>cfm in winter</span></div><div class="stat"><b>${CAP[it.size]}</b><span>cfm a ${it.size}″ run carries</span></div></div>
+    ${(()=>{if(!md)return '';if(H.settings.system==='none')return `<p class="note">The house is set to ductless (no central system), so this register carries no air.</p>`;const q=regHeat(md,it.id,ui.k),Z=zoneOf(r),L=Z&&Z.cond?zStat(md,Z).load:0;if(!q)return '';const amb=ductLocOf(it,r),cool=ui.mode==='cool',h0=Math.floor(ui.k/6)*6,on=q.frac>0.02;
+      return `<h3>Heat it ${cool?'removes':'delivers'}, ${hourLabel(h0)} to ${hourLabel((h0+6)%144)}</h3><div class="stats"><div class="stat"><b style="color:var(--${ui.mode})">${on?num(q.run):'—'}</b><span>Btu/h while the system runs</span></div><div class="stat"><b>${num(q.avg)}</b><span>Btu/h averaged over the hour (system on ${pct(q.frac)} of it)</span></div><div class="stat"><b class="${on&&q.loss>0.25*q.run?'lo':''}">${on?num(q.loss):'—'}</b><span>Btu/h ${cool?'of cooling ':''}lost on the way${amb==='conditioned'?'':` (${DUCTLOC[amb].toLowerCase()})`}</span></div></div>
+      <p class="small" style="margin-top:6px">${on?`${L>50?`That's about ${pct(q.avg/L)} of the ${num(L)} Btu/h the room ${cool?'gains on a design afternoon':'loses on a design night'}. `:''}${amb==='conditioned'?'The duct runs inside the house, so nothing is lost on the way.':cool?'The loss is cooling that leaks out of the duct or warms up through its wall before the air reaches the room.':'The loss is heat that leaks out of the duct or soaks through its wall before the air reaches the room.'}`:`The system doesn't run this hour, so the register isn't ${cool?'cooling':'heating'}. Pick a busier hour on the timeline to see what it does.`}</p>`;})()}
     <div class="stack-f" style="margin-top:14px"><div class="g2">${fld('Duct size',sel('item',it.id,'size',Object.fromEntries(SIZES.map(s=>[s,`${s}″ round (≈${CAP[s]} cfm)`])),it.size,'int'))}${fld('Mounted in the',sel('item',it.id,'mount',MOUNTS,it.mount))}</div>
     <div class="g2">${fld('Duct run length, ft (0 = estimate)',inp('item',it.id,'len',it.len||0,'num','min="0" step="1"'))}${fld('Duct runs through',sel('item',it.id,'via',Object.assign({'':`Same as floor (${DUCTLOC[floorOf(r.floorId).ducts]||'inside'})`},DUCTLOC),it.via||''))}</div>
     <div>${fld(`Summer damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.cool}" data-o="item" data-id="${it.id}" data-f="damper.cool" data-t="num" aria-label="Summer damper"><output>${it.damper.cool}%</output></div>`)}${fld(`Winter damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.heat}" data-o="item" data-id="${it.id}" data-f="damper.heat" data-t="num" aria-label="Winter damper"><output>${it.damper.heat}%</output></div>`)}</div></div>
@@ -2252,6 +2260,5 @@ const hot=window.claude?.hot;
 if(hot&&typeof hot.ready==='function')hot.ready(start);else start(hot?.data??{});
 }
 </script>
-
 </body>
 </html>
