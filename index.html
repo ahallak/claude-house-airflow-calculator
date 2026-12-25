@@ -177,7 +177,8 @@ tr.lv{cursor:default;background:none!important}.lv th{text-align:left;padding:16
 .st{stroke:var(--wall);stroke-width:1;vector-effect:non-scaling-stroke;fill:none}
 .stair.up .sf,.stair.up .st{stroke-dasharray:4 3}
 .duct{fill:none;stroke-linejoin:round;opacity:.32}.duct.up{stroke-dasharray:.55 .45}.duct.dv{opacity:.55}
-.trk{fill:none;stroke-linecap:butt;opacity:.42}.trk.cool{stroke:var(--cool)}.trk.heat{stroke:var(--heat)}.trk.fast{stroke:var(--short);opacity:.75}.trk.bad{stroke:#e8251a;opacity:.85}.trk.off{stroke:var(--mute);opacity:.35}
+.trk{fill:none;stroke-linecap:butt;opacity:.42}.trkg{opacity:.42}.trkg.hot{opacity:.8}.trkg .trk{opacity:1;stroke-linecap:square}.duct.flex{stroke-dasharray:.22 .1}
+.tap{fill:var(--paper);stroke-width:1.6;vector-effect:non-scaling-stroke;cursor:grab}.tap.cool{stroke:var(--cool)}.tap.heat{stroke:var(--heat)}.tap.pin.cool{fill:var(--cool)}.tap.pin.heat{fill:var(--heat)}.tap.on{stroke:var(--acc);stroke-width:2.6}.snapr{fill:none;stroke:var(--acc);stroke-width:.12;stroke-dasharray:.4 .3;opacity:.85}.brp{fill:none;stroke:var(--acc);stroke-width:.3;stroke-dasharray:.22 .1}.trk.cool{stroke:var(--cool)}.trk.heat{stroke:var(--heat)}.trk.fast{stroke:var(--short);opacity:.75}.trk.bad{stroke:#e8251a;opacity:.85}.trk.off{stroke:var(--mute);opacity:.35}
 .trk.prev{stroke:var(--acc);opacity:.65}.trk-ghost{fill:none;stroke:var(--mute);opacity:.22}.trk-riser{fill:none;stroke:var(--mute);stroke-width:.22;stroke-dasharray:.5 .4;opacity:.8}
 line.hit{stroke:transparent;fill:none}.hnd{fill:var(--paper);stroke:var(--acc);stroke-width:2;vector-effect:non-scaling-stroke;cursor:move}.rsr{stroke:none;opacity:.7}.rsr.cool{fill:var(--cool)}.rsr.heat{fill:var(--heat)}
 .il.fast{fill:var(--short)}.il.bad{fill:#e8251a}.sw{display:inline-block;width:14px;height:6px;border-radius:2px;margin-right:5px;vertical-align:middle}.sw.ok{background:var(--ink);opacity:.45}.sw.fast{background:var(--short)}.sw.bad{background:#e8251a}
@@ -410,6 +411,8 @@ const trunkCap=t=>Math.PI*Math.pow(trunkDia(t),2)/4/144*900; // cfm at about 900
 const trunkPerim=t=>t.shape==='round'?Math.PI*t.d/12:2*(t.tw+t.th)/12;
 const trunkTxt=t=>t.shape==='round'?`${t.d}″ round`:`${t.tw}″ × ${t.th}″`;
 const trunkLen=t=>Math.abs(t.x2-t.x1)+Math.abs(t.y2-t.y1);
+// branch duct: f multiplies its length for friction, b is the equivalent length of each extra 90° bend
+const DUCTK={rigid:{n:'Rigid metal',f:1,b:10},flex:{n:'Flex, pulled straight and tight',f:1.5,b:15},flexsag:{n:'Flex, sagging or long',f:3,b:20}};
 const RET_SIZES=['6x6','6x10','6x12','8x8','8x10','8x14','10x10','12x12','10x20','14x14','12x20','14x20','16x20','20x20','20x25','20x30','24x24','24x30'];
 const RDUCTS=[0,5,6,7,8,10,12,14,16];
 // a round return duct carries about 700 ft/min before it gets loud and restrictive
@@ -564,7 +567,7 @@ function normalize(h){
     else if(it.kind==='xfer'){if(!it.a||!it.b||!rids.has(it.a.roomId)||!rids.has(it.b.roomId)||it.a.roomId===it.b.roomId)return false;
       it.a={roomId:it.a.roomId,rx:+it.a.rx||0,ry:+it.a.ry||0};it.b={roomId:it.b.roomId,rx:+it.b.rx||0,ry:+it.b.ry||0};it.size=XSIZES.includes(+it.size)?+it.size:8;it.fan=XFANS.includes(+it.fan)?+it.fan:0;it.run=XRUN[it.run]?it.run:'auto';}
     else if(!fids.has(it.floorId))return false;
-    if(it.kind==='supply'){it.size=SIZES.includes(+it.size)?+it.size:6;it.mount=MOUNTS[it.mount]?it.mount:'floor';it.via=DUCTLOC[it.via]?it.via:'';it.damper=Object.assign({cool:100,heat:100},it.damper||{});it.len=+it.len||0;it.rx=+it.rx||0;it.ry=+it.ry||0;it.shape=it.shape==='rect'?'rect':'round';it.rect=RECTS.includes(it.rect)?it.rect:'3.25x10';it.grille=GRILLES.includes(it.grille)?it.grille:'';it.feed=typeof it.feed==='string'&&it.feed?it.feed.slice(0,40):'auto';}
+    if(it.kind==='supply'){it.size=SIZES.includes(+it.size)?+it.size:6;it.mount=MOUNTS[it.mount]?it.mount:'floor';it.via=DUCTLOC[it.via]?it.via:'';it.damper=Object.assign({cool:100,heat:100},it.damper||{});it.len=+it.len||0;it.rx=+it.rx||0;it.ry=+it.ry||0;it.shape=it.shape==='rect'?'rect':'round';it.rect=RECTS.includes(it.rect)?it.rect:'3.25x10';it.grille=GRILLES.includes(it.grille)?it.grille:'';it.feed=typeof it.feed==='string'&&it.feed?it.feed.slice(0,40):'auto';it.duct=DUCTK[it.duct]?it.duct:'rigid';it.bends=clamp(Math.round(+it.bends||0),0,8);it.tap=it.tap&&typeof it.tap.t==='string'&&isFinite(+it.tap.d)?{t:it.tap.t,d:+it.tap.d}:null;}
     if(it.kind==='return'){it.sz=RET_SIZES.includes(it.sz)?it.sz:'14x20';it.rd=RDUCTS.includes(+it.rd)?+it.rd:0;it.mount=RMOUNTS[it.mount]?it.mount:'low';it.rx=+it.rx||0;it.ry=+it.ry||0;}
     if(it.kind==='tstat'){it.rx=+it.rx||0;it.ry=+it.ry||0;}
     if(it.kind==='mini'){it.cap=MINI_CAPS.includes(+it.cap)?+it.cap:9000;it.mount=MINI_MOUNT[it.mount]?it.mount:'wall';it.cold=MINI_COLD[it.cold]?it.cold:'std';it.sense=MINI_SENSE[it.sense]?it.sense:'head';for(const k of ['setC','setH'])it[k]=it[k]!=null&&it[k]!==''&&isFinite(+it[k])?clamp(+it[k],50,90):null;it.rx=+it.rx||0;it.ry=+it.ry||0;}
@@ -878,32 +881,37 @@ function ductNet(){
   const ahu=H.items.find(i=>i.kind==='ahu'),ts=H.items.filter(i=>i.kind==='trunk'&&floorOf(i.floorId)&&trunkLen(i)>0.4),net={segs:new Map(),ahu};
   if(!ahu||!ts.length||H.settings.system==='none')return net;
   const az=ahuElev(ahu),done=new Set(),q=[],ends=t=>[{x:t.x1,y:t.y1},{x:t.x2,y:t.y2}];
-  const add=(t,up,dn,d0,par,conn)=>{net.segs.set(t.id,{t,up,dn,d0,par,conn,z:ductElev(t.floorId,trunkLoc(t)),loc:trunkLoc(t),kids:[],cfm:0,del:0});done.add(t.id);q.push(t);if(par)net.segs.get(par).kids.push(t.id);};
-  for(const t of ts){if(t.floorId!==ahu.floorId)continue;const e=ends(t),d=e.map(p=>Math.hypot(p.x-ahu.x,p.y-ahu.y)),i=d[0]<=d[1]?0:1;if(d[i]<=2.5)add(t,e[i],e[1-i],3,null,'ahu');}
+  const add=(t,up,dn,d0,par,conn,e0,fit)=>{net.segs.set(t.id,{t,up,dn,d0,par,conn,e0,fit,z:ductElev(t.floorId,trunkLoc(t)),loc:trunkLoc(t),kids:[],cfm:0,del:0});done.add(t.id);q.push(t);if(par)net.segs.get(par).kids.push(t.id);};
+  // starts at the air handler: right at it, or close by and not already joined to another piece there
+  for(const t of ts){if(t.floorId!==ahu.floorId)continue;const e=ends(t),d=e.map(p=>Math.hypot(p.x-ahu.x,p.y-ahu.y)),i=d[0]<=d[1]?0:1,touch=ts.some(o=>o!==t&&o.floorId===t.floorId&&segNear(e[i],o).d<=1.25);if(d[i]<=1||(d[i]<=2.5&&!touch))add(t,e[i],e[1-i],3,null,'ahu',0,'plenum');}
   for(;;){
     while(q.length){const P=q.shift(),S=net.segs.get(P.id);
       for(const t of ts){if(done.has(t.id)||t.floorId!==P.floorId)continue;const e=ends(t);let b=null;
         for(let i=0;i<2;i++){const n=segNear(e[i],P);if(n.d<=1.25&&(!b||n.d<b.n.d))b={i,n};}
-        if(b)add(t,e[b.i],e[1-b.i],S.d0+Math.abs(b.n.x-S.up.x)+Math.abs(b.n.y-S.up.y),P.id,P.id);}}
+        // a piece joined end to end at a right angle is an elbow; one that starts partway along is a tee
+        if(b){const end=Math.hypot(b.n.x-S.dn.x,b.n.y-S.dn.y)<=1.25,perp=(Math.abs(t.y2-t.y1)<1e-6)!==(Math.abs(P.y2-P.y1)<1e-6),fit=end?(perp?'elbow':'straight'):'tee';
+          add(t,e[b.i],e[1-b.i],S.d0+Math.abs(b.n.x-S.up.x)+Math.abs(b.n.y-S.up.y),P.id,P.id,S.e0+({elbow:15,straight:2,tee:25})[fit],fit);}}}
     const left=ts.filter(t=>!done.has(t.id));if(!left.length)break;let pk=null;
     for(const t of left){const e=ends(t),z=ductElev(t.floorId,trunkLoc(t));for(let i=0;i<2;i++){const d=Math.abs(e[i].x-ahu.x)+Math.abs(e[i].y-ahu.y)+Math.abs(z-az);if(!pk||d<pk.d)pk={t,i,d,e};}}
-    add(pk.t,pk.e[pk.i],pk.e[1-pk.i],Math.round(pk.d)+3,null,'riser');}
+    add(pk.t,pk.e[pk.i],pk.e[1-pk.i],Math.round(pk.d)+3,null,'riser',20,'riser');}
   return net;}
 // where a register's branch leaves a trunk: the shortest branch wins
 function takeoff(it,r,net){
   if(it.feed==='ahu'||!net.segs.size)return null;const px=r.x+it.rx,py=r.y+it.ry,Z=floorZs(),rz=(Z[r.floorId]??0)+(it.mount==='ceiling'?r.h:it.mount==='high'?r.h-1:0);let b=null;
   const pin=it.feed&&it.feed!=='auto'?net.segs.get(it.feed):null;
-  for(const S of pin?[pin]:net.segs.values()){const n=segNear({x:px,y:py},S.t),lb=Math.abs(px-n.x)+Math.abs(py-n.y)+Math.abs(rz-S.z);if(!b||lb<b.lb-0.01)b={S,x:n.x,y:n.y,lb,lt:S.d0+Math.abs(n.x-S.up.x)+Math.abs(n.y-S.up.y)};}
+  if(pin&&it.tap&&it.tap.t===pin.t.id){const t=pin.t,L=trunkLen(t),f=L>0?clamp(it.tap.d,0,L)/L:0,x=t.x1+(t.x2-t.x1)*f,y=t.y1+(t.y2-t.y1)*f;
+    return {S:pin,x,y,lb:Math.abs(px-x)+Math.abs(py-y)+Math.abs(rz-pin.z),lt:pin.d0+Math.abs(x-pin.up.x)+Math.abs(y-pin.up.y),le:pin.e0,pinned:true};}
+  for(const S of pin?[pin]:net.segs.values()){const n=segNear({x:px,y:py},S.t),lb=Math.abs(px-n.x)+Math.abs(py-n.y)+Math.abs(rz-S.z);if(!b||lb<b.lb-0.01)b={S,x:n.x,y:n.y,lb,lt:S.d0+Math.abs(n.x-S.up.x)+Math.abs(n.y-S.up.y),le:S.e0};}
   return b;}
 function airflow(mode,G,dOver){
   const blowerNom=blowerOf(mode),regs=[],net=ductNet(),fx=x=>x>=1?1:Math.max(0.05,x*(1.6-0.6*x));
   for(const it of H.items){if(it.kind!=='supply')continue;const r=roomById(it.roomId);if(!r)continue;
-    const to=takeoff(it,r,net),blen=to?(it.len>0?it.len:Math.round(to.lb+4)):0;
-    const len=to?Math.round(to.lt)+blen:runLen(it,r),lf=clamp(Math.sqrt(55/(len+30)),0.45,1.25);
+    const to=takeoff(it,r,net),blen=to?(it.len>0?it.len:Math.round(to.lb+4)):0,dk=DUCTK[it.duct]||DUCTK.rigid,bx=(+it.bends||0)*dk.b;
+    const len=to?Math.round(to.lt)+blen:runLen(it,r),leq=to?Math.round(to.lt)+to.le+blen*dk.f+bx:len*dk.f+bx,lf=clamp(Math.sqrt(55/(leq+30)),0.45,1.25);
     const dm=dOver&&dOver[it.id]!=null?dOver[it.id]:(it.damper?.[mode]??100);
     const cap=supCap(it),gf=it.grille?fx(grilleCap(it.grille)/Math.max(1,cap*lf)):1,bl=ductLocOf(it,r);
     const sl=to?(ductLeakFrac(bl,'s')*blen+ductLeakFrac(to.S.loc,'s')*to.lt)/Math.max(1,blen+to.lt):ductLeakFrac(bl,'s');
-    regs.push({it,r,len,lf,dm,gf,to,blen,tf:1,C:cap*lf*gf*damperF(dm),sl,cfm:0,del:0});}
+    regs.push({it,r,len,leq,lf,dm,gf,to,blen,tf:1,C:cap*lf*gf*damperF(dm),sl,cfm:0,del:0});}
   const rets=H.items.filter(i=>i.kind==='return'&&roomById(i.roomId)&&isCond(roomById(i.roomId)));
   const retCap=sum(rets,retCapOf),supNom=sum(regs,g=>supCap(g.it)*g.lf*g.gf);
   const fr=blowerNom>0?fx(retCap>0?retCap/blowerNom:0.15):0,fs=blowerNom>0&&supNom>0?fx(supNom/blowerNom):0;
@@ -1173,9 +1181,9 @@ function causes(Z,mode,d){
 function upsizeHint(r,regs,need,got){
   const scale=need/Math.max(1,got),g=regs.slice().sort((a,b)=>supCap(a.it)-supCap(b.it))[0];
   const target=supCap(g.it)*Math.max(scale,1)*1.05;const ns=SIZES.find(s=>CAP[s]>=target&&CAP[s]>supCap(g.it));
-  const long=regs.find(q=>q.len>45);
+  const long=regs.find(q=>(q.leq??q.len)>45);
   let t=ns?`Upsizing its ${supLabel(g.it)} run to ${ns}″ round would bring it close.`:`Add another supply register, since even a 12″ run wouldn’t be enough.`;
-  if(long)t+=` Its ${long.len} ft run is long, which cuts airflow.`;
+  if(long)t+=` Its ${long.len} ft run ${(long.leq??long.len)>long.len+5?`acts like ${Math.round(long.leq)} ft with its bends and duct type, which`:'is long, which'} cuts airflow.`;
   if(regs.some(q=>q.dm<100))t+=' Its damper is partly closed.';
   return {text:t,act:ns?[{l:`Upsize to ${ns}″`,fn:'upsize',id:g.it.id,size:ns}]:[{l:'Add a supply',fn:'addSup',id:r.id}]};
 }
@@ -1520,23 +1528,38 @@ function drawXfer(it,end,md,s){
 }
 let ductLab=[];
 function drawDucts(f,md,s,ahu){
-  const o=[],mode=ui.mode,dv=ui.view==='ducts',AF=md?.AF,net=AF?.net,fz=clamp(11/s,0.4,1.05);let d='',dd='';const rs=[];
-  if(AF&&ahu&&(ui.ducts||dv))for(const g of AF.regs){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,on=g.r.floorId===f.id;
-    if(!g.to){if(on)d+=`M${ahu.x} ${ahu.y}H${px}V${py}`;continue;}
-    const t=g.to.S.t,hz=Math.abs(t.y2-t.y1)<1e-6,tf=t.floorId===f.id,p=hz?`M${g.to.x} ${g.to.y}V${py}H${px}`:`M${g.to.x} ${g.to.y}H${px}V${py}`;
-    if(on&&tf)d+=p;else if(on)dd+=p;else if(tf)rs.push(g.to);}
-  if(d)o.push(`<path d="${d}" class="duct ${mode}${dv?' dv':''}" stroke-width=".32"/>`);if(dd)o.push(`<path d="${dd}" class="duct ${mode} up" stroke-width=".32"/>`);
-  for(const p of rs)o.push(`<circle cx="${p.x}" cy="${p.y}" r=".38" class="rsr ${mode}"/>`);
+  const o=[],mode=ui.mode,dv=ui.view==='ducts',AF=md?.AF,net=AF?.net,fz=clamp(11/s,0.4,1.05);let d='',df='',dd='',vis='',hot='',hit='',rz='';const taps=[];
+  if(AF&&ahu&&(ui.ducts||dv||ui.tool==='branch'))for(const g of AF.regs){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,on=g.r.floorId===f.id,fl=g.it.duct&&g.it.duct!=='rigid';
+    if(!g.to){if(on){const p=`M${ahu.x} ${ahu.y}H${px}V${py}`;if(fl)df+=p;else d+=p;}continue;}
+    const tf=g.to.S.t.floorId===f.id;if(tf)taps.push(g);if(ui.tapPrev&&ui.tapPrev.id===g.it.id)continue;
+    const t=g.to.S.t,hz=Math.abs(t.y2-t.y1)<1e-6,p=hz?`M${g.to.x} ${g.to.y}V${py}H${px}`:`M${g.to.x} ${g.to.y}H${px}V${py}`;
+    if(on&&tf){if(fl)df+=p;else d+=p;}else if(on)dd+=p;}
+  if(d)o.push(`<path d="${d}" class="duct ${mode}${dv?' dv':''}" stroke-width=".32"/>`);if(df)o.push(`<path d="${df}" class="duct flex ${mode}${dv?' dv':''}" stroke-width=".32"/>`);if(dd)o.push(`<path d="${dd}" class="duct ${mode} up" stroke-width=".32"/>`);
   for(const t of H.items){if(t.kind!=='trunk')continue;const w=Math.max(0.45,(t.shape==='round'?t.d:t.tw)/12),sl=itemSel(t.id);
     if(t.floorId!==f.id){if(dv)o.push(`<line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk-ghost" stroke-width="${w}"/>`);continue;}
-    const S=net?.segs.get(t.id),v=S&&S.cfm>0?S.cfm/trunkArea(t):0,cls=!S?' off':v>1100?' bad':v>900?' fast':'';
-    o.push(`<g data-id="${t.id}" class="it${sl}"><line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="hit" stroke-width="${Math.max(w,1.4)}"/><line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk ${mode}${cls}" stroke-width="${w}"/>${sl?[1,2].map(n=>`<circle cx="${t['x'+n]}" cy="${t['y'+n]}" r="${Math.max(0.4,7/s)}" class="hnd" data-id="${t.id}" data-end="${n}"/>`).join(''):''}</g>`);
-    if(S&&S.conn==='riser'&&ahu&&ahu.floorId===f.id)o.push(`<path d="M${ahu.x} ${ahu.y}H${S.up.x}V${S.up.y}" class="trk-riser"/>`);
+    const S=net?.segs.get(t.id),v=S&&S.cfm>0?S.cfm/trunkArea(t):0,cls=!S?' off':v>1100?' bad':v>900?' fast':'',ln=`<line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk ${mode}${cls}" stroke-width="${w}"/>`;
+    if(cls===' fast'||cls===' bad')hot+=ln;else vis+=ln;
+    hit+=`<g data-id="${t.id}" class="it${sl}"><line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="hit" stroke-width="${Math.max(w,1.4)}"/>${sl?[1,2].map(n=>`<circle cx="${t['x'+n]}" cy="${t['y'+n]}" r="${Math.max(0.4,7/s)}" class="hnd" data-id="${t.id}" data-end="${n}"/>`).join(''):''}</g>`;
+    if(S&&S.conn==='riser'&&ahu&&ahu.floorId===f.id)rz+=`M${ahu.x} ${ahu.y}H${S.up.x}V${S.up.y}`;
     if((dv||sl)&&s>=6){const hz=Math.abs(t.y2-t.y1)<1e-6,c=[];for(const f2 of [0.5,0.3,0.7]){const mx=t.x1+(t.x2-t.x1)*f2,my=t.y1+(t.y2-t.y1)*f2;
         if(hz)c.push([mx,my-w/2-0.55,'middle'],[mx,my+w/2+0.55,'middle']);else c.push([mx+w/2+0.35,my,'start'],[mx-w/2-0.35,my,'end']);}
       ductLab.push({t:`${trunkTxt(t)}${S?` · ${num(S.cfm)} cfm`:''}`,cls:'il'+cls,c});}}
+  // one translucent layer per group, so corners where pieces overlap don't darken
+  if(vis)o.push(`<g class="trkg">${vis}</g>`);if(hot)o.push(`<g class="trkg hot">${hot}</g>`);if(rz)o.push(`<path d="${rz}" class="trk-riser"/>`);o.push(hit);
+  // taps: where each branch leaves its trunk; drag one along the trunk to move it
+  const tr=Math.max(0.3,5.5/s);
+  for(const g of taps){const tp=ui.tapPrev&&ui.tapPrev.id===g.it.id?ui.tapPrev:null,x=tp?tp.x:g.to.x,y=tp?tp.y:g.to.y;
+    if(tp&&g.r.floorId===f.id){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,t=itemById(tp.t),hz=t&&Math.abs(t.y2-t.y1)<1e-6;o.push(`<path d="${hz?`M${x} ${y}V${py}H${px}`:`M${x} ${y}H${px}V${py}`}" class="brp"/>`);}
+    o.push(`<circle cx="${x}" cy="${y}" r="${tr}" class="tap ${mode}${g.to.pinned||tp?' pin':''}${ui.sel===g.it.id?' on':''}" data-id="${g.it.id}" data-tap="1"><title>${esc(g.r.name)} branch</title></circle>`);}
+  if(ui.brPrev&&ui.brPrev.floorId===f.id){const p=ui.brPrev;o.push(`<path d="M${p.x1} ${p.y1}L${p.x2} ${p.y2}" class="brp"/><circle cx="${p.x1}" cy="${p.y1}" r="${tr}" class="tap ${mode} pin"/>`);}
   if(ui.trkPrev&&ui.trkPrev.floorId===f.id){const p=ui.trkPrev;o.push(`<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" class="trk prev" stroke-width="1.2"/><text x="${p.x2}" y="${p.y2-1}" class="il" font-size="${fz}" stroke-width="${fz*0.25}" text-anchor="middle">${ft(trunkLen(p))}</text>`);}
+  if(ahu&&ahu.floorId===f.id&&ui.tool==='trunk')o.push(`<circle cx="${ahu.x}" cy="${ahu.y}" r="2" class="snapr"/>`);
   return o.join('');}
+function nearTrunk(p,fid,maxd){let b=null;for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid)continue;const n=segNear(p,t);if(n.d<=maxd&&(!b||n.d<b.dist))b={t,x:n.x,y:n.y,d:Math.abs(n.x-t.x1)+Math.abs(n.y-t.y1),dist:n.d};}return b;}
+function nearSupply(p,fid,maxd){let b=null;for(const it of H.items){if(it.kind!=='supply')continue;const r=roomById(it.roomId);if(!r||r.floorId!==fid)continue;const dd=Math.hypot(r.x+it.rx-p.x,r.y+it.ry-p.y);if(dd<=maxd&&(!b||dd<b.dd))b={it,x:r.x+it.rx,y:r.y+it.ry,dd};}return b;}
+function branchEnd(p,fid){const g=nearSupply(p,fid,1.1);if(g)return {kind:'reg',it:g.it,x:g.x,y:g.y};const n=nearTrunk(p,fid,1.5);return n?{kind:'trunk',...n}:null;}
+function connectBranch(it,n){change(()=>{it.feed=n.t.id;it.tap={t:n.t.id,d:Math.round(n.d*10)/10};if(!it.duct||it.duct==='rigid')it.duct='flex';ui.sel=it.id;ui.tab='sel';});
+  toast(`${roomById(it.roomId)?.name} now taps off ${trunkName(n.t)} with flex duct. Set its duct type and bends in the panel.`);}
 function trunkSnap(p,fid,except){const ahu=H.items.find(i=>i.kind==='ahu');if(ahu&&ahu.floorId===fid&&Math.hypot(p.x-ahu.x,p.y-ahu.y)<=2)return {x:ahu.x,y:ahu.y};
   let b=null;for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid||t.id===except)continue;for(const e of [{x:t.x1,y:t.y1},{x:t.x2,y:t.y2}]){const dd=Math.hypot(p.x-e.x,p.y-e.y);if(dd<=1.25&&(!b||dd<b.d))b={x:e.x,y:e.y,d:dd};}}if(b)return b;
   for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid||t.id===except)continue;const n=segNear(p,t);if(n.d<=1&&(!b||n.d<b.d))b=n;}if(b)return {x:b.x,y:b.y};
@@ -1689,7 +1712,7 @@ function renderOverlays(){
   else if(ui.view==='air')lg.innerHTML=`<div>${H.items.some(i=>i.kind==='mini')?'Air or mini-split output':'Air delivered'} vs. what the room needs</div><div class="gb" style="background:linear-gradient(90deg,${rgb(mixc(P.paper,P.short,0.75))},${rgb(P.paper)},${rgb(mixc(P.paper,P.over,0.6))})"></div><div class="lr"><span>50%</span><span>100%</span><span>150%</span></div>`;
   else if(ui.view==='ducts')lg.innerHTML=`<div>Air speed in the ducts</div><div class="lr" style="justify-content:flex-start;gap:12px;flex-wrap:wrap"><span><i class="sw ok"></i>Fine</span><span><i class="sw fast"></i>Fast, may be noisy</span><span><i class="sw bad"></i>Too fast</span></div><div class="lr" style="margin-top:4px"><span>Aim under 700 ft/min in runs, 900 in trunks</span></div>`;
   else lg.innerHTML=`<div>${mode==='cool'?'Peak heat gain':'Design heat loss'} per square foot</div><div class="gb" style="background:linear-gradient(90deg,${rgb(P.paper)},${rgb(mixc(P.paper,P.acc,0.7))})"></div><div class="lr"><span>0</span><span>45+ Btu/h·ft²</span></div><div class="lr" style="margin-top:4px"><span>Registers show Btu/h while running</span></div>`;
-  const tips={mini:'Tap inside a room to place a mini-split head. It snaps to the nearest wall.',xfer:ui.xstart?'Now tap the room the air goes to. Use the level buttons above if it’s on another floor.':'Tap the room the air comes from, then the room it goes to. They can be on different levels.',select:'Tap a room or part to select it, then drag to move it. Right-click for more, like copy, rotate and move to another floor. Drag anywhere else to pan; pinch or scroll to zoom.',room:'Drag to draw a room; edges snap to neighbors. A tap drops a 12′ × 12′ room.',supply:'Tap inside a room to add a supply register.',return:'Tap inside a room to add a return grille.',door:'Tap a wall to add a door. Make it an open archway in the panel.',window:'Tap an outside wall to add a window.',stair:'Tap to place a stair. It links this floor with the one above.',tstat:'Tap a room to put the thermostat there.',ahu:'Tap where the furnace or air handler sits. Duct lengths run from here.'};
+  const tips={mini:'Tap inside a room to place a mini-split head. It snaps to the nearest wall.',xfer:ui.xstart?'Now tap the room the air goes to. Use the level buttons above if it’s on another floor.':'Tap the room the air comes from, then the room it goes to. They can be on different levels.',select:'Tap a room or part to select it, then drag to move it. Right-click for more, like copy, rotate and move to another floor. Drag anywhere else to pan; pinch or scroll to zoom.',room:'Drag to draw a room; edges snap to neighbors. A tap drops a 12′ × 12′ room.',supply:'Tap inside a room to add a supply register.',return:'Tap inside a room to add a return grille.',door:'Tap a wall to add a door. Make it an open archway in the panel.',window:'Tap an outside wall to add a window.',stair:'Tap to place a stair. It links this floor with the one above.',tstat:'Tap a room to put the thermostat there.',ahu:'Tap where the furnace or air handler sits. Duct lengths run from here.',trunk:'Drag along where a rigid trunk runs, starting at the air handler’s ring. Start on another trunk to branch off it or step down in size.',branch:'Drag from a trunk to a supply register, or the other way, to tap a branch off the trunk there. Drag a tap’s dot along the trunk to move it.'};
   $('#tip').textContent=tips[ui.tool]||'';$('#tip').hidden=ui.tool==='select'&&tipSeen;
   box.className='planbox'+(ui.tool==='select'?'':' tool-place');
 }
@@ -1811,6 +1834,7 @@ svg.addEventListener('pointerdown',e=>{
   const w=toWorld(e.clientX,e.clientY),tg=e.target.closest('[data-id],[data-h]'),base={sx:e.clientX,sy:e.clientY,w,moved:false,tx:ui.tx,ty:ui.ty};
   if(ui.tool==='select'){
     if(tg&&tg.dataset.h&&roomById(ui.sel)){drag={...base,type:'resize',h:tg.dataset.h,orig:{...roomById(ui.sel)}};return;}
+    if(tg&&tg.dataset.tap&&itemById(tg.dataset.id)){drag={...base,type:'tap',id:tg.dataset.id};return;}
     if(tg&&tg.dataset.id&&ui.sel!==tg.dataset.id&&objById(tg.dataset.id)){drag={...base,type:'pan',tapSel:tg.dataset.id};return;}
     if(tg&&tg.dataset.id){const id=tg.dataset.id,o=objById(id);if(o){
       const it=itemById(id);let op=null;if(it&&it.roomId&&it.kind!=='door'&&it.kind!=='window'){const r=roomById(it.roomId);op={x:r.x+it.rx,y:r.y+it.ry};}else if(it&&(it.kind==='door'||it.kind==='window')){op=openPos(it);}else if(it&&it.kind==='xfer'){const end=tg.dataset.end==='b'?'b':'a',e=it[end],r=roomById(e.roomId);op={x:r.x+e.rx,y:r.y+e.ry,end};}else if(it&&it.kind==='trunk')op={end:tg.dataset.end||null};
@@ -1819,6 +1843,7 @@ svg.addEventListener('pointerdown',e=>{
     drag={...base,type:'pan'};return;}
   if(ui.tool==='room'){drag={...base,type:'draw'};return;}
   if(ui.tool==='trunk'){drag={...base,type:'trunk'};return;}
+  if(ui.tool==='branch'){if(tg&&tg.dataset.tap&&itemById(tg.dataset.id)){drag={...base,type:'tap',id:tg.dataset.id};return;}drag={...base,type:'branch',from:branchEnd(w,ui.floorId)};return;}
   drag={...base,type:'place'};
 });
 svg.addEventListener('pointermove',e=>{
@@ -1828,6 +1853,8 @@ svg.addEventListener('pointermove',e=>{
   if(!drag)return;const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
   if(!drag.moved){if(Math.hypot(dx,dy)<6)return;drag.moved=true;if(drag.type==='move'||drag.type==='resize')pushHist();}
   const w=toWorld(e.clientX,e.clientY),wdx=w.x-drag.w.x,wdy=w.y-drag.w.y;
+  if(drag.type==='tap'){const n=nearTrunk(w,ui.floorId,3);ui.tapPrev=n?{id:drag.id,x:n.x,y:n.y,t:n.t.id,d:n.d}:null;requestPlan();return;}
+  if(drag.type==='branch'){const a=drag.from;ui.brPrev=a?{x1:a.x,y1:a.y,x2:w.x,y2:w.y,floorId:ui.floorId}:null;requestPlan();return;}
   if(drag.type==='trunk'){const a=trunkSnap(drag.w,ui.floorId,null),b=trunkEnd(a,w,ui.floorId,null);ui.trkPrev={x1:a.x,y1:a.y,x2:b.x,y2:b.y,floorId:ui.floorId};requestPlan();return;}
   if(drag.type==='pan'||drag.type==='place'){ui.tx=drag.tx+dx;ui.ty=drag.ty+dy;requestPlan();return;}
   if(drag.type==='draw'){const x0=snapLine(Math.min(drag.w.x,w.x),ui.floorId,null,'x'),y0=snapLine(Math.min(drag.w.y,w.y),ui.floorId,null,'y'),x1=snapLine(Math.max(drag.w.x,w.x),ui.floorId,null,'x'),y1=snapLine(Math.max(drag.w.y,w.y),ui.floorId,null,'y');drawRect={x:x0,y:y0,w:Math.max(0,x1-x0),d:Math.max(0,y1-y0)};requestPlan();return;}
@@ -1852,10 +1879,17 @@ function endPtr(e){
   if(!d.moved){
     if(d.type==='pan'){if(d.tapSel){ui.sel=d.tapSel;ui.tab='sel';renderTabs();renderPanel();requestPlan();}else if(ui.sel){ui.sel=null;renderPanel();requestPlan();}}
     else if(d.type==='place')placeAt(d.w);
+    else if(d.type==='tap'){ui.sel=d.id;ui.tab='sel';renderTabs();renderPanel();requestPlan();}
+    else if(d.type==='branch'){ui.brPrev=null;toast('Drag from a trunk to a supply register, or the other way, to tap a branch off the trunk.');requestPlan();}
     else if(d.type==='trunk'){ui.trkPrev=null;toast('Drag along where the trunk runs. Start at the air handler, or on another trunk to branch off it.');requestPlan();}
     else if(d.type==='draw'){const x=snap(d.w.x-6),y=snap(d.w.y-6);createRoom(x,y,12,12);}
     else if(d.type==='move'){renderPanel();}
     return;}
+  if(d.type==='tap'){const p=ui.tapPrev;ui.tapPrev=null;const it=itemById(d.id);if(p&&it)change(()=>{it.feed=p.t;it.tap={t:p.t,d:Math.round(p.d*10)/10};ui.sel=it.id;ui.tab='sel';});else{toast('Drop the tap on a trunk');requestPlan();}return;}
+  if(d.type==='branch'){ui.brPrev=null;const a=d.from,w2=toWorld(e.clientX,e.clientY);
+    if(a&&a.kind==='trunk'){const g=nearSupply(w2,ui.floorId,1.6);if(g){connectBranch(g.it,a);return;}}
+    else if(a&&a.kind==='reg'){const n=nearTrunk(w2,ui.floorId,2);if(n){connectBranch(a.it,n);return;}}
+    toast(a?(a.kind==='trunk'?'Let go on a supply register to connect it':'Let go on a trunk to tap the branch off it'):'Start on a trunk or a supply register');requestPlan();return;}
   if(d.type==='trunk'){const p=ui.trkPrev;ui.trkPrev=null;if(p&&trunkLen(p)>=1)createTrunk(p);else{toast('Drag a bit farther: a trunk piece needs to be at least 1 ft long');requestPlan();}return;}
   if(d.type==='draw'){const r=drawRect;drawRect=null;if(r&&r.w>=2&&r.d>=2)createRoom(r.x,r.y,r.w,r.d);else{toast('Rooms need to be at least 2 ft on a side');requestPlan();}return;}
   if(d.type==='move'||d.type==='resize'){const o=objById(d.id||ui.sel);if(o&&roomById(o.id))clampRoomItems(o);afterChange();return;}
@@ -2011,6 +2045,8 @@ function pItem(it){
     <div class="g2">${fld('Register',sel('item',it.id,'grille',Object.assign({'':'Sized to the duct'},Object.fromEntries(GRILLES.map(v=>[v,`${v.replace('x','″ × ')}″ (≈${grilleCap(v)} cfm)`]))),it.grille))}${fld('Mounted in the',sel('item',it.id,'mount',MOUNTS,it.mount))}</div>
     ${hasT?(()=>{const ts=H.items.filter(i=>i.kind==='trunk'),many=new Set(ts.map(t=>t.floorId)).size>1,o={auto:'The nearest trunk'};for(const t of ts)o[t.id]=`${trunkName(t)} · ${trunkTxt(t)}${many?` · ${floorOf(t.floorId)?.name}`:''}${md?.AF.net?.segs.has(t.id)?'':' (not connected)'}`;o.ahu='Its own run from the air handler';const cur=it.feed==='ahu'||ts.some(t=>t.id===it.feed)?it.feed:'auto';
       return `<div>${fld('Fed from',sel('item',it.id,'feed',o,cur))}</div>${it.feed&&it.feed!=='auto'&&it.feed!=='ahu'&&to&&to.S.t.id!==it.feed?`<p class="small" style="margin-top:-4px">The trunk it was set to ${ts.some(t=>t.id===it.feed)?'isn’t connected':'was deleted'}, so it takes off the nearest one.</p>`:''}`;})():''}
+    <div class="g2">${fld(to?'Branch duct':'Duct type',sel('item',it.id,'duct',Object.fromEntries(Object.entries(DUCTK).map(([k,v])=>[k,v.n])),it.duct||'rigid'))}${fld('Extra 90° bends',sel('item',it.id,'bends',Object.fromEntries([0,1,2,3,4,5,6,7,8].map(n=>[n,n?String(n):'None beyond the usual'])),it.bends||0,'int'))}</div>
+    ${g0?`<p class="small" style="margin-top:-4px">Counting its duct type and bends${to&&to.le?`, and ${Math.round(to.le)} ft for elbows and tees in the trunk`:''}, the run acts like about ${Math.round(g0.leq)} ft of straight rigid duct.${to&&to.pinned?` Its tap sits ${ft(it.tap.d)} along ${trunkName(to.S.t)}; drag the dot on the trunk to move it.`:''}</p>${to&&to.pinned?`<div class="btns" style="margin-top:0"><button class="btn sm" data-act="untap" data-id="${it.id}">Move the tap to the nearest point</button></div>`:''}`:''}
     <div class="g2">${fld(to?'Branch length, ft (0 = estimate)':'Duct run length, ft (0 = estimate)',inp('item',it.id,'len',it.len||0,'num','min="0" step="1"'))}${fld(to?'Branch runs through':'Duct runs through',sel('item',it.id,'via',Object.assign({'':`Same as floor (${DUCTLOC[floorOf(r.floorId).ducts]||'inside'})`},DUCTLOC),it.via||''))}</div>
     <div>${fld(`Summer damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.cool}" data-o="item" data-id="${it.id}" data-f="damper.cool" data-t="num" aria-label="Summer damper"><output>${it.damper.cool}%</output></div>`)}${fld(`Winter damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.heat}" data-o="item" data-id="${it.id}" data-f="damper.heat" data-t="num" aria-label="Winter damper"><output>${it.damper.heat}%</output></div>`)}</div></div>
     <p class="note">${it.mount==='floor'?'Floor registers are great for heating but weak at cooling: cold air sinks a few feet out.':it.mount==='ceiling'?'Ceiling registers are great for cooling; in winter warm air from them tends to stay up high.':'High-wall registers cool well and heat reasonably if they throw toward the outside wall.'}</p>`;}
@@ -2060,6 +2096,7 @@ function pItem(it){
     <p class="note">The whole system cycles from this one spot. Put it on an interior wall in a central, lived-in room, away from supply registers, sunny windows, the kitchen and exterior doors.</p>`;}
   else if(it.kind==='ahu'){const st=H.settings;h=`<h2>Furnace / air handler</h2><p class="sub">${esc(floorOf(it.floorId)?.name)}</p><div class="stack-f">${fld('Where it sits',sel('item',it.id,'where',AHULOC,it.where))}
     <div class="g2">${fld('System',sel('set','s','system',SYSTEMS,st.system))}${st.system==='none'?'':fld('Cooling size',sel('set','s','tons',Object.fromEntries([1.5,2,2.5,3,3.5,4,5].map(t=>[t,t+' tons'])),st.tons,'num'))}</div></div>
+    ${(()=>{const S=[...(md?.AF.net?.segs.values()||[])].filter(x=>x.conn==='ahu');return `<p class="small" style="margin-top:8px">Supply outlet: ${S.length?`${S.map(x=>trunkName(x.t)).join(' and ')} ${S.length>1?'start':'starts'} here.`:H.items.some(i=>i.kind==='trunk')?'no trunk starts here, so your trunks get a riser from it.':'no trunk yet, so each register gets its own run from here. Pick <b>Trunk</b> and drag from the air handler to lay out rigid duct.'}</p>`;})()}
     <p class="note">Return ducts run here, so its location sets how much hot attic or cool basement air leaks into the system. More equipment settings are under House.</p>`;}
   else if(it.kind==='trunk'){const S=md?.AF.net?.segs.get(it.id),Sc=M?.cool.AF.net?.segs.get(it.id),Sh=M?.heat.AF.net?.segs.get(it.id),par=S?.par?itemById(S.par):null,feeds=md?md.AF.regs.filter(g=>g.to&&g.to.S.t===it).length:0,F=Math.max(Sc?.cfm||0,Sh?.cfm||0),v=F/trunkArea(it);
     h=`<h2>${trunkName(it)}</h2><p class="sub">Supply trunk · ${esc(floorOf(it.floorId)?.name)} · ${ft(trunkLen(it))} long · ${!S?(H.items.some(i=>i.kind==='ahu')?'not connected':'place the air handler to connect it'):S.conn==='ahu'?'starts at the air handler':S.conn==='riser'?'a riser brings air from the air handler':`branches off ${trunkName(par)}`}</p>
@@ -2068,7 +2105,8 @@ function pItem(it){
     <div class="stack-f" style="margin-top:14px"><div class="g2">${fld('Shape',sel('item',it.id,'shape',{rect:'Rectangular',round:'Round'},it.shape))}${it.shape==='round'?fld('Diameter',sel('item',it.id,'d',Object.fromEntries(TRUNK_D.map(x=>[x,`${x}″ (≈${num(trunkCap({shape:'round',d:x}))} cfm)`])),it.d,'int')):''}</div>
     ${it.shape==='rect'?`<div class="g2">${fld('Width',sel('item',it.id,'tw',Object.fromEntries(TRUNK_W.map(x=>[x,`${x}″`])),it.tw,'int'))}${fld('Height',sel('item',it.id,'th',Object.fromEntries(TRUNK_H.map(x=>[x,`${x}″`])),it.th,'int'))}</div>`:''}
     <div>${fld('Runs through',sel('item',it.id,'via',Object.assign({'':`Same as floor (${DUCTLOC[floorOf(it.floorId)?.ducts]||'inside'})`},DUCTLOC),it.via||''))}</div></div>
-    <p class="note">Drag its ends to resize it. Draw another trunk piece starting on this one to branch off or step down in size. Supply runs take off the nearest trunk on their own; a register can keep its own run from its panel.</p>`;}
+    ${S&&S.fit&&S.fit!=='plenum'?`<p class="small">${S.fit==='elbow'?'Joins the trunk before it at a right-angle elbow':S.fit==='tee'?'Branches off the side of the trunk before it with a tee':S.fit==='riser'?'Fed by a riser from the air handler, with its elbows':'Continues straight on from the trunk before it'}. Runs past here count about ${Math.round(S.e0)} ft for the elbows and tees on the way.</p>`:''}
+    <p class="note">Drag its ends to resize it. Draw another trunk piece starting on this one to branch off or step down in size. Supply runs take off the nearest trunk on their own; to tap one somewhere else, pick <b>Branch</b> and drag from the trunk to the register.</p>`;}
   else if(it.kind==='stair'){const G=M?.G,e=G?.edges.find(x=>x.id===it.id);h=`<h2>Stair</h2><p class="sub">${e?`Connects ${esc(roomById(e.a)?.name)} and ${esc(roomById(e.b)?.name)}`:'Not connected: it needs a room at or right beside it on this floor and on the floor above.'}</p>
     <div class="g2">${fld('Width',inp('item',it.id,'w',ft(it.w).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Length',inp('item',it.id,'d',ft(it.d).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}</div>
     <p class="note">Open stairs are where floors trade air: warm air rises up them in winter, and cool air pours down them in summer.</p>`;}
@@ -2084,8 +2122,8 @@ function pDucts(){
     return `<tr data-sel="${t.id}"><td>${trunkName(t)}${many?` · ${esc(floorOf(t.floorId)?.name)}`:''}</td><td>${trunkTxt(t)}</td><td>${ft(trunkLen(t))}</td><td>${S?num(S.cfm)+' cfm':'not connected'}</td><td class="${v>900?'lo':''}">${S?num(v)+' ft/min':'—'}</td></tr>`;}).join('')}</tbody></table></div>`;
   if(AF&&AF.regs.length){const rows=AF.regs.slice().sort((a,b)=>fs.indexOf(floorOf(a.r.floorId))-fs.indexOf(floorOf(b.r.floorId)));
     h+=`<h3>Supply runs</h3><div class="tbl"><table class="stack"><thead><tr><th>Room</th><th>Duct</th><th>From</th><th>Length</th><th>Air</th><th>Speed</th></tr></thead><tbody>${rows.map(g=>{const v=sp(g);
-      return `<tr data-sel="${g.it.id}"><td>${esc(g.r.name)}</td><td>${supLabel(g.it)}${g.it.grille?` · ${g.it.grille.replace('x','×')} reg.`:''}</td><td>${g.to?trunkName(g.to.S.t):'Air handler'}</td><td>${g.to?`${g.blen} ft`:`${g.len} ft`}</td><td>${Math.round(g.cfm)} cfm</td><td class="${v>900?'lo':''}">${num(v)} ft/min</td></tr>`;}).join('')}</tbody></table></div>`;}
-  h+=`<p class="note">${ts.length?'Supply runs take off the nearest trunk. Select a trunk to size it, or a register to change its duct, register size or where it’s fed from.':'Each supply now gets its own run from the air handler. If your ducts come off a main trunk, pick <b>Trunk</b> in the toolbar and drag along where it runs, starting at the air handler. Draw more pieces from its side or end to branch off or step down in size.'}</p>`;
+      return `<tr data-sel="${g.it.id}"><td>${esc(g.r.name)}</td><td>${supLabel(g.it)}${g.it.duct&&g.it.duct!=='rigid'?' flex':''}${g.it.bends?` · ${g.it.bends} bend${g.it.bends>1?'s':''}`:''}${g.it.grille?` · ${g.it.grille.replace('x','×')} reg.`:''}</td><td>${g.to?trunkName(g.to.S.t):'Air handler'}</td><td>${g.to?`${g.blen} ft`:`${g.len} ft`}</td><td>${Math.round(g.cfm)} cfm</td><td class="${v>900?'lo':''}">${num(v)} ft/min</td></tr>`;}).join('')}</tbody></table></div>`;}
+  h+=`<p class="note">${ts.length?'Supply runs take off the nearest trunk unless you tap them somewhere else: pick <b>Branch</b> and drag from a trunk to a register. Select a trunk to size it, or a register to set its duct type, bends, register size or where it’s fed from.':'Each supply now gets its own run from the air handler. If your ducts come off a main trunk, pick <b>Trunk</b> in the toolbar and drag along where it runs, starting at the air handler. Draw more pieces from its side or end to branch off or step down in size.'}</p>`;
   return h;}
 function pRooms(){
   const mode=ui.mode,md=M?.[mode],eq=M?.eq,st=H.settings;if(!md)return '';
@@ -2268,6 +2306,7 @@ $('#pbody').addEventListener('click',e=>{
   else if(a==='import')$('#importer').click();
   else if(a==='addFloor'){const top=floorsSorted().filter(f=>f.kind!=='below').pop();change(()=>{const f={id:uid('f'),name:`Floor ${H.floors.filter(x=>x.kind!=='below').length+1}`,level:(top?top.level:0)+1,ducts:top?.ducts==='basement'?'conditioned':(top?.ducts||'attic'),foundation:'slab',kind:'above'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});fitView();}
   else if(a==='addBase'){const low=floorsSorted()[0];change(()=>{const f={id:uid('f'),name:'Basement',level:low.level-1,ducts:'conditioned',foundation:'slab',kind:'below'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});}
+  else if(a==='untap'){change(()=>{const it=itemById(id);if(it)it.tap=null;});}
   else if(a==='delFloor'){if(!b.dataset.armed){b.dataset.armed='1';b.textContent='Tap again to delete';return;}change(()=>{const rids=new Set(H.rooms.filter(r=>r.floorId===id).map(r=>r.id));H.rooms=H.rooms.filter(r=>r.floorId!==id);H.items=H.items.filter(i=>!(i.roomId&&rids.has(i.roomId))&&i.floorId!==id);H.floors=H.floors.filter(f=>f.id!==id);fixUi();});}
 });
 $('#importer').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const h=normalize(JSON.parse(String(rd.result)));if(!h)throw 0;if(houses[h.id])h.id=uid('h');h.updatedAt=Date.now();delete h.sample;houses[h.id]=h;openHouse(h.id);persistLocal();cloudSave(h);toast('House opened');}catch(err){toast('That file isn’t a house from this planner');}};rd.readAsText(f);e.target.value='';});
@@ -2326,9 +2365,9 @@ function traceBelow(){const f=floorOf(ui.floorId),fb=floorBelowOf(f);if(!fb)retu
 function openHouse(id){const h=houses[id];if(!h)return;H=h;undoS=[];redoS=[];updHist();ui.sel=null;ui.floorId=defaultFloor().id;fixUi();recompute();fitView();lsSet('.cur',H.id);}
 
 /* ================= chrome ================= */
-const TOOLS=[['select','Select','<path d="M5 3l14 8-6.5 1.8L9 19z"/>'],['room','Room','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 10h6v10"/>'],['supply','Supply','<rect x="4" y="7" width="16" height="10" rx="1.5"/><path d="M8.5 10v4M12 10v4M15.5 10v4"/>'],['return','Return','<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 9.5h16M4 14.5h16"/>'],['mini','Mini-split','<rect x="3" y="5" width="18" height="8" rx="2"/><path d="M6 10h12M8 16.5l-1 3M12 16.5v3M16 16.5l1 3"/>'],['xfer','Transfer duct','<rect x="3" y="14" width="6" height="6" rx="1"/><rect x="15" y="4" width="6" height="6" rx="1"/><path d="M9 17h3a3 3 0 0 0 3-3v-4"/>'],['door','Door','<path d="M3 20h18M6 20V5M6 5a15 15 0 0 1 15 15"/>'],['window','Window','<path d="M3 9h18v6H3zM3 12h18"/>'],['stair','Stair','<path d="M4 20h4v-4h4v-4h4V8h4"/>'],['tstat','Thermostat','<circle cx="12" cy="12" r="8"/><path d="M12 12V7.5"/>'],['ahu','Air handler','<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="12" r="4"/>'],['trunk','Trunk','<rect x="2" y="7" width="20" height="5" rx="1"/><path d="M7 12v8M17 12v8"/>']];
+const TOOLS=[['select','Select','<path d="M5 3l14 8-6.5 1.8L9 19z"/>'],['room','Room','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 10h6v10"/>'],['supply','Supply','<rect x="4" y="7" width="16" height="10" rx="1.5"/><path d="M8.5 10v4M12 10v4M15.5 10v4"/>'],['return','Return','<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 9.5h16M4 14.5h16"/>'],['mini','Mini-split','<rect x="3" y="5" width="18" height="8" rx="2"/><path d="M6 10h12M8 16.5l-1 3M12 16.5v3M16 16.5l1 3"/>'],['xfer','Transfer duct','<rect x="3" y="14" width="6" height="6" rx="1"/><rect x="15" y="4" width="6" height="6" rx="1"/><path d="M9 17h3a3 3 0 0 0 3-3v-4"/>'],['door','Door','<path d="M3 20h18M6 20V5M6 5a15 15 0 0 1 15 15"/>'],['window','Window','<path d="M3 9h18v6H3zM3 12h18"/>'],['stair','Stair','<path d="M4 20h4v-4h4v-4h4V8h4"/>'],['tstat','Thermostat','<circle cx="12" cy="12" r="8"/><path d="M12 12V7.5"/>'],['ahu','Air handler','<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="12" r="4"/>'],['trunk','Trunk','<rect x="2" y="7" width="20" height="5" rx="1"/><path d="M7 12v8M17 12v8"/>'],['branch','Branch','<path d="M2 6h20"/><circle cx="8" cy="6" r="1.8"/><path d="M8 8v3c0 3 2 5 5 5h4"/><rect x="17" y="13.5" width="5" height="5" rx=".8"/>']];
 function renderTools(){$('#tools').innerHTML=TOOLS.map(([id,l,p])=>`<button data-tool="${id}" aria-pressed="${ui.tool===id}" title="${l}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>${l}</button>`).join('');}
-function setTool(t){ui.tool=t;if(t!=='xfer'&&ui.xstart){ui.xstart=null;requestPlan();}renderTools();renderOverlays();}
+function setTool(t){ui.tool=t;if(t!=='xfer'&&ui.xstart){ui.xstart=null;}renderTools();renderOverlays();requestPlan();}
 $('#tools').addEventListener('click',e=>{const b=e.target.closest('[data-tool]');if(b)setTool(b.dataset.tool);});
 function renderFloors(){const fs=floorsSorted();$('#floors').innerHTML=fs.map(f=>`<button data-floor="${f.id}" aria-pressed="${f.id===ui.floorId}">${esc(f.name)}</button>`).join('')+`<button data-floor="+" aria-label="Add a floor above" title="Add a floor above">+</button>`;}
 $('#floors').addEventListener('click',e=>{const b=e.target.closest('[data-floor]');if(!b)return;if(b.dataset.floor==='+'){const top=floorsSorted().filter(f=>f.kind!=='below').pop();change(()=>{const f={id:uid('f'),name:`Floor ${H.floors.filter(x=>x.kind!=='below').length+1}`,level:(top?top.level:0)+1,ducts:top?.ducts==='basement'?'conditioned':(top?.ducts||'attic'),foundation:'slab',kind:'above'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});toast('Floor added. The floor below shows as dashed outlines to trace over.');return;}
