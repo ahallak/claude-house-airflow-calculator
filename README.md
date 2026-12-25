@@ -20,7 +20,9 @@ A single-page web app for sketching a house floor by floor, placing its ducts, r
 - Windows by size, direction, glass type, and shading. Air tightness from tight to leaky.
 
 **Air and equipment**
-- Supply registers by size, mounting, duct length, and where the duct runs (attic, crawlspace, garage, inside). Return grilles by size.
+- Supply registers with round or rectangular ducts, a register face size, mounting, duct length, and where the duct runs (attic, crawlspace, garage, inside). Return grilles by size, with the duct behind them.
+- Supply trunks drawn on the plan from the air handler's outlet, rectangular or round, that branch and step down in size. Elbows and tees in the trunk count against the runs past them.
+- Branches tapped off a trunk wherever you place the tap (or at the nearest point), or a run straight from the air handler. Each run can be rigid metal or flex, with extra 90° bends.
 - Doors open or closed, with undercuts, transfer grilles, and jumper ducts. Stairs carry air between floors.
 - Transfer ducts between rooms or floors, passive or with a booster fan.
 - Furnace with AC, a heat pump (with capacity at 47, 17, and 5°F and an optional backup-heat lockout), ductless mini-split heads with their own settings and thermostats, or a ductless-only house.
@@ -28,7 +30,7 @@ A single-page web app for sketching a house floor by floor, placing its ducts, r
 **Results**
 - Room-by-room heating and cooling loads on design days, with where each room's heat comes from or goes.
 - A 24-hour simulation of every room's temperature, with the thermostat cycling the system, plus animated airflow on the plan.
-- Airflow each register delivers against what its room needs, duct losses, and room pressure when doors are shut.
+- Airflow each register delivers against what its room needs, the heat it brings in or removes, duct losses, and room pressure when doors are shut. A Ducts view shows the airflow and air speed in every trunk and run.
 - A Fixes list of problems it finds, many with a one-click change to try. Also a seasonal damper plan, an equipment size check, and a heat pump balance point chart.
 
 **Editing**
@@ -52,8 +54,8 @@ Your house data is never sent anywhere. The only thing the page loads from the i
 The calculations are simplified versions of the methods HVAC designers use, written by an AI and not checked against professional software. In particular:
 
 - Loads follow a simplified Manual J-style approach: heat through walls, ceilings, floors, and windows, sun through glass from a clear-sky model, air leakage, people, and appliances. Design temperatures come from a short list of cities or values you enter.
-- Each room has a single temperature. Warm air collecting near the ceiling is only approximated through how well each register type mixes the room.
-- Duct airflow uses a simplified model of register sizes, run lengths, return capacity, and room pressure. It doesn't model static pressure or fan curves in detail.
+- Each room has a single temperature. The warm and cool spots shaded inside a room are an estimate spread from that temperature, not a simulation of air movement. Warm air collecting near the ceiling is only approximated through how well each register type mixes the room.
+- Duct airflow uses a simplified model of duct and register sizes, run lengths, trunk capacity, return capacity, and room pressure. It doesn't model static pressure, fittings, or fan curves in detail.
 - Humidity isn't simulated. Moisture removal is only counted when sizing cooling equipment.
 - Air moving between rooms and floors through doors, stairs, and transfer ducts uses simple rules of thumb for buoyancy and mixing.
 - Equipment performance, including heat pump and mini-split output in the cold, comes from typical curves unless you enter your own ratings.
