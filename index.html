@@ -413,6 +413,12 @@ const trunkTxt=t=>t.shape==='round'?`${t.d}″ round`:`${t.tw}″ × ${t.th}″`
 const trunkLen=t=>Math.abs(t.x2-t.x1)+Math.abs(t.y2-t.y1);
 // branch duct: f multiplies its length for friction, b is the equivalent length of each extra 90° bend
 const DUCTK={rigid:{n:'Rigid metal',f:1,b:10},flex:{n:'Flex, pulled straight and tight',f:1.5,b:15},flexsag:{n:'Flex, sagging or long',f:3,b:20}};
+// trunk elbows: c is the loss coefficient (times velocity pressure), e the equivalent length the quick model uses
+const ELBOWS={radius:{n:'Smooth radius elbows',c:0.25,e:15},vanes:{n:'Square elbows with turning vanes',c:0.35,e:15},square:{n:'Square elbows, no vanes',c:1.2,e:50},two45:{n:'Two 45° bends each',c:0.35,e:15}};
+const FILTERS={none:{n:'No filter',p:0},fiber:{n:'1″ fiberglass',p:0.06},pleat8:{n:'1″ pleated, MERV 8',p:0.12},pleat11:{n:'1″ pleated, MERV 11–13',p:0.2},media:{n:'4–5″ media cabinet',p:0.08},wash:{n:'Washable or electrostatic',p:0.18}};
+const BLOWERS={psc:{n:'Standard multi-speed (PSC)'},ecm:{n:'Variable-speed (ECM)'}};
+const BENDC={rigid:0.3,flex:0.5,flexsag:0.8};
+const AIRMODELS={simple:'Quick estimate',pressure:'Static pressure'};
 const RET_SIZES=['6x6','6x10','6x12','8x8','8x10','8x14','10x10','12x12','10x20','14x14','12x20','14x20','16x20','20x20','20x25','20x30','24x24','24x30'];
 const RDUCTS=[0,5,6,7,8,10,12,14,16];
 // a round return duct carries about 700 ft/min before it gets loud and restrictive
@@ -436,7 +442,7 @@ const invDamper=f=>100*Math.pow(clamp((f-0.04)/0.96,0,1),1/1.6);
 /* ================= house data ================= */
 function defSettings(){return {climate:'nyc',lat:40.7,winterOut:15,summerOut:90,moist:'humid',range:15,summerIn:75,winterIn:70,
   preset:'avg',wallR:13,ceilR:30,floorR:19,win:'double',tight:'average',topFaces:0,
-  system:'furnace',tons:3,furnaceOut:48000,auxKw:10,hpType:'std',hp47:0,hp17:0,hp5:0,auxBelow:null,blowerCool:0,blowerHeat:0,fan:'auto',ductR:6,ductLeak:'average'};}
+  system:'furnace',tons:3,furnaceOut:48000,auxKw:10,hpType:'std',hp47:0,hp17:0,hp5:0,auxBelow:null,blowerCool:0,blowerHeat:0,fan:'auto',ductR:6,ductLeak:'average',airModel:'simple',blower:'psc',filter:'pleat8'};}
 function newRoom(H,f,name,type,x,y,w,d,h=8){const r={id:uid('r'),floorId:f,name,type,x,y,w,d,h,vault:false,people:TYPES[type].p,gain:TYPES[type].g};H.rooms.push(r);return r;}
 function makeSample(){
   const F1=uid('f'),F2=uid('f');
@@ -552,7 +558,7 @@ function normalize(h){
   if(!Array.isArray(h.floors)||!Array.isArray(h.rooms)||!Array.isArray(h.items))return null;
   h.id=(typeof h.id==='string'&&/^[A-Za-z0-9_-]{2,40}$/.test(h.id))?h.id:uid('h');
   h.name=String(h.name||'My house').slice(0,80);
-  h.settings=Object.assign(defSettings(),h.settings||{});if(!SYSTEMS[h.settings.system])h.settings.system='furnace';{const t=h.settings;if(!HPTYPES[t.hpType])t.hpType='std';for(const k of ['hp47','hp17','hp5'])t[k]=Math.max(0,+t[k]||0);t.auxBelow=t.auxBelow!=null&&t.auxBelow!==''&&isFinite(+t.auxBelow)?clamp(+t.auxBelow,-30,65):null;}
+  h.settings=Object.assign(defSettings(),h.settings||{});if(!SYSTEMS[h.settings.system])h.settings.system='furnace';{const t=h.settings;if(!AIRMODELS[t.airModel])t.airModel='simple';if(!BLOWERS[t.blower])t.blower='psc';if(!FILTERS[t.filter])t.filter='pleat8';if(!HPTYPES[t.hpType])t.hpType='std';for(const k of ['hp47','hp17','hp5'])t[k]=Math.max(0,+t[k]||0);t.auxBelow=t.auxBelow!=null&&t.auxBelow!==''&&isFinite(+t.auxBelow)?clamp(+t.auxBelow,-30,65):null;}
   if(!h.floors.length)h.floors.push({id:uid('f'),name:'Main floor',level:0,ducts:'attic',foundation:'slab',kind:'above'});
   h.floors.forEach((f,i)=>{f.id=String(f.id||uid('f'));f.name=String(f.name||'Floor '+(i+1)).slice(0,40);f.level=Number.isFinite(+f.level)?+f.level:i;f.ducts=DUCTLOC[f.ducts]?f.ducts:'conditioned';f.foundation=FOUND[f.foundation]?f.foundation:'slab';f.kind=['below','partial'].includes(f.kind)?f.kind:'above';f.grade=!!f.grade&&f.kind==='above';});
   const fids=new Set(h.floors.map(f=>f.id));
@@ -576,7 +582,7 @@ function normalize(h){
     if(it.kind==='window'){it.side=SIDES.includes(it.side)?it.side:'n';it.off=+it.off||1;it.w=clamp(+it.w||3,0.5,40);it.h=clamp(+it.h||4,0.5,20);it.shade=SHADE[it.shade]?it.shade:'none';}
     if(it.kind==='ahu'){it.x=+it.x||0;it.y=+it.y||0;it.where=AHULOC[it.where]?it.where:'closet';}
     if(it.kind==='stair'){it.x=+it.x||0;it.y=+it.y||0;it.w=clamp(+it.w||3.5,1,30);it.d=clamp(+it.d||9,1,30);}
-    if(it.kind==='trunk'){for(const k of ['x1','y1','x2','y2'])it[k]=+it[k]||0;it.shape=it.shape==='round'?'round':'rect';it.tw=TRUNK_W.includes(+it.tw)?+it.tw:16;it.th=TRUNK_H.includes(+it.th)?+it.th:8;it.d=TRUNK_D.includes(+it.d)?+it.d:10;it.via=DUCTLOC[it.via]?it.via:'';}
+    if(it.kind==='trunk'){for(const k of ['x1','y1','x2','y2'])it[k]=+it[k]||0;it.shape=it.shape==='round'?'round':'rect';it.tw=TRUNK_W.includes(+it.tw)?+it.tw:16;it.th=TRUNK_H.includes(+it.th)?+it.th:8;it.d=TRUNK_D.includes(+it.d)?+it.d:10;it.via=DUCTLOC[it.via]?it.via:'';it.elbow=ELBOWS[it.elbow]?it.elbow:'radius';it.xelb=clamp(Math.round(+it.xelb||0),0,6);}
     return true;});
   let ts=false;h.items=h.items.filter(it=>{if(it.kind!=='tstat')return true;if(ts)return false;ts=true;return true;});
   let ah=false;h.items=h.items.filter(it=>{if(it.kind!=='ahu')return true;if(ah)return false;ah=true;return true;});
@@ -880,20 +886,20 @@ const trunkName=t=>t?`Trunk ${H.items.filter(i=>i.kind==='trunk').indexOf(t)+1}`
 function ductNet(){
   const ahu=H.items.find(i=>i.kind==='ahu'),ts=H.items.filter(i=>i.kind==='trunk'&&floorOf(i.floorId)&&trunkLen(i)>0.4),net={segs:new Map(),ahu};
   if(!ahu||!ts.length||H.settings.system==='none')return net;
-  const az=ahuElev(ahu),done=new Set(),q=[],ends=t=>[{x:t.x1,y:t.y1},{x:t.x2,y:t.y2}];
+  const az=ahuElev(ahu),done=new Set(),q=[],ends=t=>[{x:t.x1,y:t.y1},{x:t.x2,y:t.y2}],Ee=t=>(ELBOWS[t.elbow]||ELBOWS.radius).e,xe=t=>(+t.xelb||0)*Ee(t);
   const add=(t,up,dn,d0,par,conn,e0,fit)=>{net.segs.set(t.id,{t,up,dn,d0,par,conn,e0,fit,z:ductElev(t.floorId,trunkLoc(t)),loc:trunkLoc(t),kids:[],cfm:0,del:0});done.add(t.id);q.push(t);if(par)net.segs.get(par).kids.push(t.id);};
   // starts at the air handler: right at it, or close by and not already joined to another piece there
-  for(const t of ts){if(t.floorId!==ahu.floorId)continue;const e=ends(t),d=e.map(p=>Math.hypot(p.x-ahu.x,p.y-ahu.y)),i=d[0]<=d[1]?0:1,touch=ts.some(o=>o!==t&&o.floorId===t.floorId&&segNear(e[i],o).d<=1.25);if(d[i]<=1||(d[i]<=2.5&&!touch))add(t,e[i],e[1-i],3,null,'ahu',0,'plenum');}
+  for(const t of ts){if(t.floorId!==ahu.floorId)continue;const e=ends(t),d=e.map(p=>Math.hypot(p.x-ahu.x,p.y-ahu.y)),i=d[0]<=d[1]?0:1,touch=ts.some(o=>o!==t&&o.floorId===t.floorId&&segNear(e[i],o).d<=1.25);if(d[i]<=1||(d[i]<=2.5&&!touch))add(t,e[i],e[1-i],3,null,'ahu',xe(t),'plenum');}
   for(;;){
     while(q.length){const P=q.shift(),S=net.segs.get(P.id);
       for(const t of ts){if(done.has(t.id)||t.floorId!==P.floorId)continue;const e=ends(t);let b=null;
         for(let i=0;i<2;i++){const n=segNear(e[i],P);if(n.d<=1.25&&(!b||n.d<b.n.d))b={i,n};}
         // a piece joined end to end at a right angle is an elbow; one that starts partway along is a tee
         if(b){const end=Math.hypot(b.n.x-S.dn.x,b.n.y-S.dn.y)<=1.25,perp=(Math.abs(t.y2-t.y1)<1e-6)!==(Math.abs(P.y2-P.y1)<1e-6),fit=end?(perp?'elbow':'straight'):'tee';
-          add(t,e[b.i],e[1-b.i],S.d0+Math.abs(b.n.x-S.up.x)+Math.abs(b.n.y-S.up.y),P.id,P.id,S.e0+({elbow:15,straight:2,tee:25})[fit],fit);}}}
+          add(t,e[b.i],e[1-b.i],S.d0+Math.abs(b.n.x-S.up.x)+Math.abs(b.n.y-S.up.y),P.id,P.id,S.e0+(fit==='elbow'?Ee(t):fit==='tee'?25:2)+xe(t),fit);}}}
     const left=ts.filter(t=>!done.has(t.id));if(!left.length)break;let pk=null;
     for(const t of left){const e=ends(t),z=ductElev(t.floorId,trunkLoc(t));for(let i=0;i<2;i++){const d=Math.abs(e[i].x-ahu.x)+Math.abs(e[i].y-ahu.y)+Math.abs(z-az);if(!pk||d<pk.d)pk={t,i,d,e};}}
-    add(pk.t,pk.e[pk.i],pk.e[1-pk.i],Math.round(pk.d)+3,null,'riser',20,'riser');}
+    add(pk.t,pk.e[pk.i],pk.e[1-pk.i],Math.round(pk.d)+3,null,'riser',Math.round(1.33*Ee(pk.t))+xe(pk.t),'riser');}
   return net;}
 // where a register's branch leaves a trunk: the shortest branch wins
 function takeoff(it,r,net){
@@ -903,6 +909,47 @@ function takeoff(it,r,net){
     return {S:pin,x,y,lb:Math.abs(px-x)+Math.abs(py-y)+Math.abs(rz-pin.z),lt:pin.d0+Math.abs(x-pin.up.x)+Math.abs(y-pin.up.y),le:pin.e0,pinned:true};}
   for(const S of pin?[pin]:net.segs.values()){const n=segNear({x:px,y:py},S.t),lb=Math.abs(px-n.x)+Math.abs(py-n.y)+Math.abs(rz-S.z);if(!b||lb<b.lb-0.01)b={S,x:n.x,y:n.y,lb,lt:S.d0+Math.abs(n.x-S.up.x)+Math.abs(n.y-S.up.y),le:S.e0};}
   return b;}
+/* static pressure model: where the blower's curve meets the pressure drop through the filter, coil, returns,
+   supply plenum, every trunk piece and fitting, and each run's duct, bends, boot, register and damper (in. w.c.) */
+const VPof=v=>Math.pow(v/4005,2);
+const fric=(q,d)=>q>0&&d>0?0.109136*Math.pow(q,1.9)/Math.pow(d,5.02):0; // per 100 ft of galvanized duct
+const fanQ=(type,Qr,esp)=>type==='ecm'?(esp<=0.9?Qr:Qr*Math.sqrt(Math.max(0.01,(1.3-esp)/0.4))):Qr*Math.sqrt(Math.max(0.01,(1.2-esp)/0.7));
+const segC=S=>{const E=(ELBOWS[S.t.elbow]||ELBOWS.radius).c;return ({plenum:0.3,elbow:E,tee:1,straight:0.1,riser:0.3+2*E})[S.fit]??0.3;};
+function pressureFlow(regs,net,mode,Qr,retCap,dist,next){
+  const st=H.settings,type=st.blower==='ecm'?'ecm':'psc',cool=mode==='cool',Qn=Math.max(1,st.tons*400),segs=[...net.segs.values()];
+  const fp=(FILTERS[st.filter]||FILTERS.pleat8).p,filt=q=>fp*Math.pow(q/Qn,2),coil=q=>(cool?0.25:0.18)*Math.pow(q/Qn,2),retP=q=>retCap>0?0.12*Math.pow(q/retCap,2):0.8;
+  for(const g of regs){const it=g.it,dk=DUCTK[it.duct]?it.duct:'rigid';g.pp={A:supArea(it),D:supDia(it),m:DUCTK[dk].f,L:g.to?g.blen:g.len,rr:it.grille?grilleCap(it.grille):supCap(it),Cf:(g.to?0.9:0.6)+0.5,nb:1+(+it.bends||0),Cb:BENDC[dk],df:Math.max(0.0016,Math.pow(damperF(g.dm),2))};}
+  const parts=(g,q)=>{const p=g.pp,vp=VPof(q/p.A);return {duct:fric(q,p.D)*p.L*p.m/100,fit:p.Cf*vp,bends:p.nb*p.Cb*vp,reg:0.03*Math.pow(q/p.rr,2),df:p.df};};
+  const bdp=(g,q)=>{const x=parts(g,q);return (x.duct+x.fit+x.bends+x.reg)/x.df;};
+  const field=(q,Ps)=>{for(const S of segs){S.qq=0;S.ev=[];}
+    for(const g of regs)if(g.to){const S=g.to.S;S.ev.push({a:Math.abs(g.to.x-S.up.x)+Math.abs(g.to.y-S.up.y),q:q.get(g),g});for(let id=S.t.id;id;id=net.segs.get(id).par)net.segs.get(id).qq+=q.get(g);}
+    for(const S of segs)if(S.par){const Pp=net.segs.get(S.par);Pp.ev.push({a:Math.max(0,S.d0-Pp.d0),q:S.qq,kid:S});}
+    for(const S of segs){const t=S.t,A=trunkArea(t),D=trunkDia(t),E=(ELBOWS[t.elbow]||ELBOWS.radius).c;let p=S.par?S.pAt:Ps;
+      if(S.fit==='riser')p-=fric(S.qq,D)*S.d0/100;p-=(segC(S)+(+t.xelb||0)*E)*VPof(S.qq/A);S.pUp=p;
+      S.ev.sort((x,y)=>x.a-y.a);let Q=S.qq,a0=0;for(const e of S.ev){p-=fric(Q,D)*(e.a-a0)/100;a0=e.a;if(e.g)e.g.ptap=p;else e.kid.pAt=p;Q=Math.max(0,Q-e.q);}
+      S.pDn=p-fric(Q,D)*Math.max(0,trunkLen(t)-a0)/100;}};
+  const q=new Map(),C0=sum(regs,g=>g.C)||1;for(const g of regs)q.set(g,Math.max(2,Qr*g.C/C0));
+  let res=null,Pr=new Map();
+  // room back-pressure (closed doors) is blended in gradually so it settles instead of overshooting
+  const route2=w=>{const rs=new Map();for(const g of regs){g.cfm=q.get(g);g.del=g.cfm*(1-g.sl);rs.set(g.r.id,(rs.get(g.r.id)||0)+g.del);}res=route(rs,dist,next);res.roomSup=rs;const np=new Map();for(const [k,v] of res.P)np.set(k,(1-w)*(Pr.get(k)||0)+w*v);Pr=np;};
+  // for a given plenum pressure, settle each run's airflow against the pressure left at its tap
+  const inner=Ps=>{for(let n=0;n<24;n++){field(q,Ps);
+      for(const g of regs){const av=(g.to?g.ptap:Ps)-(Pr.get(g.r.id)||0)/249,q0=q.get(g),nd=bdp(g,q0),qn=av>1e-6?q0*Math.sqrt(av/Math.max(nd,1e-9)):q0*0.3;q.set(g,clamp(0.4*q0+0.6*qn,0.05,5000));}
+      if(n===11||n===23)route2(0.5);}
+    field(q,Ps);return sum(regs,g=>q.get(g));};
+  // more plenum pressure pushes more air through the ducts while the blower delivers less, so there is one balance point
+  let lo=0.001,hi=2.5,Ps=0.25;
+  for(let n=0;n<28;n++){Ps=(lo+hi)/2;const Q=inner(Ps),esp=Ps+retP(Q)+filt(Q)+coil(Q);if(Q>fanQ(type,Qr,esp))hi=Ps;else lo=Ps;}
+  Ps=(lo+hi)/2;inner(Ps);
+  route2(1);
+  // leaks grow with the pressure in the duct
+  for(const g of regs){const pd=Math.max(0.01,g.to?g.ptap:Ps);g.sl=clamp(g.sl*Math.pow(pd/0.2,0.6),g.sl*0.5,Math.min(0.6,g.sl*2));
+    const x=parts(g,g.cfm),un=x.duct+x.fit+x.bends+x.reg;g.pb={tap:pd,duct:x.duct,fit:x.fit,bends:x.bends,reg:x.reg,damp:un*(1/x.df-1)};}
+  route2(1);
+  const Q=sum(regs,g=>g.cfm),pm={type,Qr,Q,ps:Ps,ret:retP(Q),filt:filt(Q),coil:coil(Q)};pm.esp=pm.ps+pm.ret+pm.filt+pm.coil;
+  pm.watts=type==='ecm'?Math.round(Q*pm.esp*0.1175/0.35+35):Math.round(0.45*Qr*(0.7+0.3*Q/Qr));
+  for(const g of regs)if(!pm.worst||g.pb.tap<pm.worst.pb.tap)pm.worst=g;
+  return {res,roomSup:res.roomSup,pm};}
 function airflow(mode,G,dOver){
   const blowerNom=blowerOf(mode),regs=[],net=ductNet(),fx=x=>x>=1?1:Math.max(0.05,x*(1.6-0.6*x));
   for(const it of H.items){if(it.kind!=='supply')continue;const r=roomById(it.roomId);if(!r)continue;
@@ -916,7 +963,8 @@ function airflow(mode,G,dOver){
   const retCap=sum(rets,retCapOf),supNom=sum(regs,g=>supCap(g.it)*g.lf*g.gf);
   const fr=blowerNom>0?fx(retCap>0?retCap/blowerNom:0.15):0,fs=blowerNom>0&&supNom>0?fx(supNom/blowerNom):0;
   // a trunk too small for the runs past it chokes them and backs up the whole system
-  let ftr=1;if(net.segs.size&&regs.length){const Ca=sum(regs,g=>g.C)||1,down=new Map(),ff=new Map();
+  const pmode=H.settings.airModel==='pressure'&&regs.length>0&&blowerNom>0;
+  let ftr=1;if(!pmode&&net.segs.size&&regs.length){const Ca=sum(regs,g=>g.C)||1,down=new Map(),ff=new Map();
     for(const g of regs)if(g.to)for(let id=g.to.S.t.id;id;id=net.segs.get(id).par)down.set(id,(down.get(id)||0)+g.C);
     for(const [id,c] of down)ff.set(id,fx(trunkCap(net.segs.get(id).t)/Math.max(1,blowerNom*fr*fs*c/Ca)));
     for(const g of regs)if(g.to){for(let id=g.to.S.t.id;id;id=net.segs.get(id).par)g.tf*=ff.get(id);g.C*=g.tf;}
@@ -925,8 +973,9 @@ function airflow(mode,G,dOver){
   const retRooms=new Set(rets.map(i=>i.roomId));
   const {dist,next}=roomDist(G,retRooms);
   const pf=new Map(regs.map(g=>[g.it.id,1]));const C0=sum(regs,g=>g.C);
-  let res,roomSup;
-  for(let iter=0;iter<10;iter++){
+  let res,roomSup,pm=null;
+  if(pmode){const o=pressureFlow(regs,net,mode,blowerNom,retCap,dist,next);res=o.res;roomSup=o.roomSup;pm=o.pm;}
+  else for(let iter=0;iter<10;iter++){
     const Wt=sum(regs,g=>g.C*pf.get(g.it.id));const total=blower*(0.8+0.2*(C0>0?Wt/C0:1));
     roomSup=new Map();
     for(const g of regs){g.cfm=Wt>0?total*g.C*pf.get(g.it.id)/Wt:0;g.del=g.cfm*(1-g.sl);roomSup.set(g.r.id,(roomSup.get(g.r.id)||0)+g.del);}
@@ -944,7 +993,7 @@ function airflow(mode,G,dOver){
     for(;;){sg.unshift({amb:S.loc,UA:S.loc==='conditioned'?0:trunkPerim(S.t)*al/Rd,q:S.cfm});const Pn=S.par?net.segs.get(S.par):null;
       if(!Pn){sg.unshift({amb:S.loc,UA:S.loc==='conditioned'?0:trunkPerim(S.t)*S.d0/Rd,q:S.cfm});break;}al=S.d0-Pn.d0;S=Pn;}
     sg.push({amb:bl,UA:bl==='conditioned'?0:pb*g.blen/Rd,q:g.del});g.stg=sg;}
-  return {mode,blowerNom,blower:sum(regs,g=>g.cfm),retCap,supNom,regs,regMap,rets,retRooms,dist,next,roomSup,net,...res};
+  return {mode,blowerNom,blower:sum(regs,g=>g.cfm),retCap,supNom,regs,regMap,rets,retRooms,dist,next,net,...res,roomSup,pm};
 }
 
 /* ================= simulation ================= */
@@ -1219,6 +1268,14 @@ function findIssues(m){
   for(const t of H.items){if(t.kind!=='trunk')continue;const F=Math.max(m.cool.AF.net?.segs.get(t.id)?.cfm||0,m.heat.AF.net?.segs.get(t.id)?.cfm||0),v=F/trunkArea(t);if(v<=950)continue;
     const hh=t.shape==='round'?8:t.th,nw=TRUNK_W.find(w=>trunkCap({shape:'rect',tw:w,th:hh})>=F*1.02);
     add({sev:v>1200?3:2,s:'both',t:`${trunkName(t)} is too small for the air it carries`,b:`About ${num(F)} cfm moves through a ${trunkTxt(t)} trunk, roughly ${num(v)} ft/min. Above about 900 ft/min a supply trunk gets noisy and chokes the runs past it.${nw?` A ${nw}″ × ${hh}″ trunk would carry it.`:''}`,a:[{l:'Show me',sel:t.id}]});}
+  {const pc=m.cool.AF.pm,ph=m.heat.AF.pm,pw=pc&&ph?(pc.esp>=ph.esp?pc:ph):pc||ph;
+    if(pw&&pw.esp>0.6){const big=[['the filter',pw.filt],['the coil',pw.coil],['the returns',pw.ret],['the supply ducts',pw.ps]].sort((a,b)=>b[1]-a[1])[0];
+      add({sev:pw.esp>0.8?3:2,s:'both',t:`Static pressure is high: ${pw.esp.toFixed(2)} in.`,b:`Most blowers are rated at 0.5 in. Here the filter takes ${pw.filt.toFixed(2)}, the coil ${pw.coil.toFixed(2)}, the returns ${pw.ret.toFixed(2)} and the supply ducts ${pw.ps.toFixed(2)}. ${pw.type==='ecm'?`A variable-speed blower ${pw.Q<pw.Qr*0.97?`can only manage about ${num(pw.Q)} cfm against ${num(pw.Qr)} it’s set for,`:'keeps its airflow, but'} uses more power and gets louder.`:`That cuts the blower to about ${num(pw.Q)} cfm against ${num(pw.Qr)} it’s rated for.`} The biggest share is ${big[0]}.`,
+        a:big[0]==='the filter'&&st.filter!=='media'?[{l:'Try a 4–5″ media filter',fn:'filter'},{l:'See the ducts',fn:'ductsView'}]:[{l:'See the ducts',fn:'ductsView'}]});}
+    if(pc&&st.system!=='none'&&pc.Q/st.tons<350)add({sev:pc.Q/st.tons<300?3:2,s:'cool',t:`Airflow is low for the AC: ${num(pc.Q/st.tons)} cfm per ton`,b:`It moves about ${num(pc.Q)} cfm across a ${st.tons}-ton coil. Below about 350 cfm per ton cooling capacity drops, and below 300 the coil can ice up. Lower the static pressure: bigger or more returns, a lower-resistance filter, or larger trunks.`,a:[{l:'See the ducts',fn:'ductsView'}]});
+    if(ph&&st.system==='furnace'){const rise=st.furnaceOut/(1.08*Math.max(ph.Q,1));if(rise>70)add({sev:rise>80?3:2,s:'heat',t:`The furnace runs hot: about a ${Math.round(rise)}°F temperature rise`,b:`${num(st.furnaceOut)} Btu/h into ${num(ph.Q)} cfm heats the air about ${Math.round(rise)}°F. Most furnaces allow 35–70°F; above that the high-limit switch trips and the heat exchanger wears faster. More airflow brings it down.`,a:[{l:'See the ducts',fn:'ductsView'}]});}
+    if(pw)for(const t of H.items){if(t.kind!=='trunk'||t.elbow!=='square')continue;const S=(pw===pc?m.cool:m.heat).AF.net?.segs.get(t.id);if(!S)continue;const n=(S.fit==='elbow'?1:S.fit==='riser'?2:0)+(+t.xelb||0);if(!n||S.cfm<300)continue;const save=n*0.85*VPof(S.cfm/trunkArea(t));if(save<0.02)continue;
+      add({sev:1,s:'both',t:`Turning vanes would help ${trunkName(t)}`,b:`Its square elbow${n>1?'s':''} without vanes cost about ${(n*1.2*VPof(S.cfm/trunkArea(t))).toFixed(2)} in. with ${num(S.cfm)} cfm going through. Turning vanes or radius elbows would save about ${save.toFixed(2)} in.`,a:[{l:'Add turning vanes',fn:'elbow',id:t.id},{l:'Show me',sel:t.id}]});}}
   for(const it of H.items){if(it.kind!=='supply'||!it.grille)continue;const gc=m.cool.AF.regMap.get(it.id),gh=m.heat.AF.regMap.get(it.id),F=Math.max(gc?.cfm||0,gh?.cfm||0),cap=grilleCap(it.grille),gf=Math.min(gc?.gf??1,gh?.gf??1);
     if(F<=cap*1.15&&gf>=0.85)continue;const ns=GRILLES.find(v=>grilleCap(v)>=Math.max(F,supCap(it)*0.9));const r=roomById(it.roomId);
     add({sev:2,s:'both',t:`The register in ${r.name} is small for its duct`,b:`A ${it.grille.replace('x','″ × ')}″ register passes about ${cap} cfm quietly, but its ${supLabel(it)} duct carries about ${Math.round(supCap(it))}.${gf<0.95?` It cuts the run’s airflow by about ${pct(1-gf)}, and`:' It'} will be noisy.${ns?` A ${ns.replace('x','″ × ')}″ register fits it.`:''}`,a:ns?[{l:`Use ${ns.replace('x','×')}`,fn:'grille',id:it.id,g:ns},{l:'Show me',sel:it.id}]:[{l:'Show me',sel:it.id}]});}
@@ -1545,7 +1602,7 @@ function drawDucts(f,md,s,ahu){
     if(S&&S.conn==='riser'&&ahu&&ahu.floorId===f.id)rz+=`M${ahu.x} ${ahu.y}H${S.up.x}V${S.up.y}`;
     if((dv||sl)&&s>=6){const hz=Math.abs(t.y2-t.y1)<1e-6,c=[];for(const f2 of [0.5,0.3,0.7]){const mx=t.x1+(t.x2-t.x1)*f2,my=t.y1+(t.y2-t.y1)*f2;
         if(hz)c.push([mx,my-w/2-0.55,'middle'],[mx,my+w/2+0.55,'middle']);else c.push([mx+w/2+0.35,my,'start'],[mx-w/2-0.35,my,'end']);}
-      ductLab.push({t:`${trunkTxt(t)}${S?` · ${num(S.cfm)} cfm`:''}`,cls:'il'+cls,c});}}
+      ductLab.push({t:`${trunkTxt(t)}${S?` · ${num(S.cfm)} cfm${AF.pm&&S.pUp!=null&&dv?` · ${S.pUp.toFixed(2)} in`:''}`:''}`,cls:'il'+cls,c});}}
   // one translucent layer per group, so corners where pieces overlap don't darken
   if(vis)o.push(`<g class="trkg">${vis}</g>`);if(hot)o.push(`<g class="trkg hot">${hot}</g>`);if(rz)o.push(`<path d="${rz}" class="trk-riser"/>`);o.push(hit);
   // taps: where each branch leaves its trunk; drag one along the trunk to move it
@@ -2043,7 +2100,7 @@ function pItem(it){
   const mode=ui.mode,r=it.roomId?roomById(it.roomId):null,md=M?.[mode];let h='';const delBtn=`<button class="btn dz" data-act="del" data-id="${it.id}">Delete</button>`;
   if(it.kind==='supply'){const gc=M?.cool.AF.regMap.get(it.id),gh=M?.heat.AF.regMap.get(it.id),g0=md?.AF.regMap.get(it.id)||gc||gh,to=g0?.to,hasT=H.items.some(i=>i.kind==='trunk');
     h=`<h2>Supply register</h2><p class="sub">${esc(r.name)} · ${to?`${g0.blen} ft branch${it.len>0?'':' (estimated)'} off ${trunkName(to.S.t)}, ${Math.round(to.lt)} ft down the trunk`:`${runLen(it,r)} ft duct run${it.len>0?'':' (estimated)'}`}</p>
-    <div class="stats"><div class="stat"><b style="color:var(--cool)">${Math.round(gc?.del||0)}</b><span>cfm in summer</span></div><div class="stat"><b style="color:var(--heat)">${Math.round(gh?.del||0)}</b><span>cfm in winter</span></div><div class="stat"><b>${Math.round(supCap(it))}</b><span>cfm a ${supLabel(it)} run carries</span></div></div>${g0&&g0.gf<0.95?`<p class="small" style="margin-top:6px">The register is small for this duct and cuts its airflow by about ${pct(1-g0.gf)}.</p>`:''}${g0&&g0.tf<0.95?`<p class="small" style="margin-top:6px">${trunkName(to?.S.t)} is too small upstream and cuts this run’s airflow by about ${pct(1-g0.tf)}.</p>`:''}
+    <div class="stats"><div class="stat"><b style="color:var(--cool)">${Math.round(gc?.del||0)}</b><span>cfm in summer</span></div><div class="stat"><b style="color:var(--heat)">${Math.round(gh?.del||0)}</b><span>cfm in winter</span></div><div class="stat"><b>${Math.round(supCap(it))}</b><span>cfm a ${supLabel(it)} run carries quietly</span></div></div>${(()=>{const F=Math.max(gc?.cfm||0,gh?.cfm||0),cap=supCap(it);const v=F/supArea(it),pr=H.settings.airModel==='pressure';if(v<=720)return '';return `<p class="small" style="margin-top:6px">${num(F)} cfm is more than this run carries quietly: about ${num(v)} ft/min in the duct, past the roughly 700 where runs get noisy. ${pr?'Pushing that much through it takes a lot of pressure; a larger duct, a second register, or partly closing its damper would help.':'The quick estimate splits the blower’s air by duct size and run length, so a short run near the air handler can take well past its rating. The static pressure model limits each run by its own resistance.'}</p>${pr?'':'<div class="btns" style="margin-top:4px"><button class="btn sm" data-act="pmodel">Use the static pressure model</button></div>'}`;})()}${g0&&g0.gf<0.95?`<p class="small" style="margin-top:6px">The register is small for this duct and cuts its airflow by about ${pct(1-g0.gf)}.</p>`:''}${g0&&g0.tf<0.95?`<p class="small" style="margin-top:6px">${trunkName(to?.S.t)} is too small upstream and cuts this run’s airflow by about ${pct(1-g0.tf)}.</p>`:''}
     ${(()=>{if(!md)return '';if(H.settings.system==='none')return `<p class="note">The house is set to ductless (no central system), so this register carries no air.</p>`;const q=regHeat(md,it.id,ui.k),Z=zoneOf(r),L=Z&&Z.cond?zStat(md,Z).load:0;if(!q)return '';const amb=ductLocOf(it,r),cool=ui.mode==='cool',h0=Math.floor(ui.k/6)*6,on=q.frac>0.02;
       return `<h3>Heat it ${cool?'removes':'delivers'}, ${hourLabel(h0)} to ${hourLabel((h0+6)%144)}</h3><div class="stats"><div class="stat"><b style="color:var(--${ui.mode})">${on?num(q.run):'—'}</b><span>Btu/h while the system runs</span></div><div class="stat"><b>${num(q.avg)}</b><span>Btu/h averaged over the hour (system on ${pct(q.frac)} of it)</span></div><div class="stat"><b class="${on&&q.loss>0.25*q.run?'lo':''}">${on?num(q.loss):'—'}</b><span>Btu/h ${cool?'of cooling ':''}lost on the way${amb==='conditioned'?'':` (${DUCTLOC[amb].toLowerCase()})`}</span></div></div>
       <p class="small" style="margin-top:6px">${on?`${L>50?`That's about ${pct(q.avg/L)} of the ${num(L)} Btu/h the room ${cool?'gains on a design afternoon':'loses on a design night'}. `:''}${amb==='conditioned'?'The duct runs inside the house, so nothing is lost on the way.':cool?'The loss is cooling that leaks out of the duct or warms up through its wall before the air reaches the room.':'The loss is heat that leaks out of the duct or soaks through its wall before the air reaches the room.'}`:`The system doesn't run this hour, so the register isn't ${cool?'cooling':'heating'}. Pick a busier hour on the timeline to see what it does.`}</p>`;})()}
@@ -2052,7 +2109,7 @@ function pItem(it){
     ${hasT?(()=>{const ts=H.items.filter(i=>i.kind==='trunk'),many=new Set(ts.map(t=>t.floorId)).size>1,o={auto:'The nearest trunk'};for(const t of ts)o[t.id]=`${trunkName(t)} · ${trunkTxt(t)}${many?` · ${floorOf(t.floorId)?.name}`:''}${md?.AF.net?.segs.has(t.id)?'':' (not connected)'}`;o.ahu='Its own run from the air handler';const cur=it.feed==='ahu'||ts.some(t=>t.id===it.feed)?it.feed:'auto';
       return `<div>${fld('Fed from',sel('item',it.id,'feed',o,cur))}</div>${it.feed&&it.feed!=='auto'&&it.feed!=='ahu'&&to&&to.S.t.id!==it.feed?`<p class="small" style="margin-top:-4px">The trunk it was set to ${ts.some(t=>t.id===it.feed)?'isn’t connected':'was deleted'}, so it takes off the nearest one.</p>`:''}`;})():''}
     <div class="g2">${fld(to?'Branch duct':'Duct type',sel('item',it.id,'duct',Object.fromEntries(Object.entries(DUCTK).map(([k,v])=>[k,v.n])),it.duct||'rigid'))}${fld('Extra 90° bends',sel('item',it.id,'bends',Object.fromEntries([0,1,2,3,4,5,6,7,8].map(n=>[n,n?String(n):'None beyond the usual'])),it.bends||0,'int'))}</div>
-    ${g0?`<p class="small" style="margin-top:-4px">Counting its duct type and bends${to&&to.le?`, and ${Math.round(to.le)} ft for elbows and tees in the trunk`:''}, the run acts like about ${Math.round(g0.leq)} ft of straight rigid duct.${to&&to.pinned?` Its tap sits ${ft(it.tap.d)} along ${trunkName(to.S.t)}; drag the dot on the trunk to move it.`:''}</p>${to&&to.pinned?`<div class="btns" style="margin-top:0"><button class="btn sm" data-act="untap" data-id="${it.id}">Move the tap to the nearest point</button></div>`:''}`:''}
+    ${g0?`<p class="small" style="margin-top:-4px">${g0.pb?`About ${g0.pb.tap.toFixed(2)} in. of static pressure at its ${to?'tap':'start'} pushes ${Math.round(g0.cfm)} cfm through it: ${g0.pb.duct.toFixed(2)} goes to the duct, ${g0.pb.fit.toFixed(2)} to the takeoff and boot, ${g0.pb.bends.toFixed(2)} to bends and ${g0.pb.reg.toFixed(2)} to the register${g0.pb.damp>0.005?`, with ${g0.pb.damp.toFixed(2)} across the damper`:''}.`:`Counting its duct type and bends${to&&to.le?`, and ${Math.round(to.le)} ft for elbows and tees in the trunk`:''}, the run acts like about ${Math.round(g0.leq)} ft of straight rigid duct.`}${to&&to.pinned?` Its tap sits ${ft(it.tap.d)} along ${trunkName(to.S.t)}; drag the dot on the trunk to move it.`:''}</p>${to&&to.pinned?`<div class="btns" style="margin-top:0"><button class="btn sm" data-act="untap" data-id="${it.id}">Move the tap to the nearest point</button></div>`:''}`:''}
     <div class="g2">${fld(to?'Branch length, ft (0 = estimate)':'Duct run length, ft (0 = estimate)',inp('item',it.id,'len',it.len||0,'num','min="0" step="1"'))}${fld(to?'Branch runs through':'Duct runs through',sel('item',it.id,'via',Object.assign({'':`Same as floor (${DUCTLOC[floorOf(r.floorId).ducts]||'inside'})`},DUCTLOC),it.via||''))}</div>
     <div>${fld(`Summer damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.cool}" data-o="item" data-id="${it.id}" data-f="damper.cool" data-t="num" aria-label="Summer damper"><output>${it.damper.cool}%</output></div>`)}${fld(`Winter damper`,`<div class="dmp"><input type="range" min="0" max="100" step="5" value="${it.damper.heat}" data-o="item" data-id="${it.id}" data-f="damper.heat" data-t="num" aria-label="Winter damper"><output>${it.damper.heat}%</output></div>`)}</div></div>
     <p class="note">${it.mount==='floor'?'Floor registers are great for heating but weak at cooling: cold air sinks a few feet out.':it.mount==='ceiling'?'Ceiling registers are great for cooling; in winter warm air from them tends to stay up high.':'High-wall registers cool well and heat reasonably if they throw toward the outside wall.'}</p>`;}
@@ -2108,10 +2165,12 @@ function pItem(it){
     h=`<h2>${trunkName(it)}</h2><p class="sub">Supply trunk · ${esc(floorOf(it.floorId)?.name)} · ${ft(trunkLen(it))} long · ${!S?(H.items.some(i=>i.kind==='ahu')?'not connected':'place the air handler to connect it'):S.conn==='ahu'?'starts at the air handler':S.conn==='riser'?'a riser brings air from the air handler':`branches off ${trunkName(par)}`}</p>
     <div class="stats"><div class="stat"><b style="color:var(--cool)">${num(Sc?.cfm||0)}</b><span>cfm in summer</span></div><div class="stat"><b style="color:var(--heat)">${num(Sh?.cfm||0)}</b><span>cfm in winter</span></div><div class="stat"><b>${num(trunkCap(it))}</b><span>cfm it carries at 900 ft/min</span></div></div>
     ${S?`<p class="small" style="margin-top:6px">Air moves about <b class="${v>900?'lo':''}">${num(v)} ft/min</b> at its busiest${v>900?', fast enough to be noisy and choke the runs past it':''}. ${feeds?`${feeds} supply ${feeds>1?'runs take':'run takes'} off it`:'No supply runs take off it directly'}${S.kids.length?`, and ${S.kids.length} more trunk ${S.kids.length>1?'pieces branch':'piece branches'} off it`:''}.</p>`:''}
+    ${S&&md?.AF.pm&&S.pUp!=null?`<p class="small" style="margin-top:6px">Static pressure is about ${S.pUp.toFixed(2)} in. where it starts and ${S.pDn.toFixed(2)} in. at its far end in ${ui.mode==='cool'?'summer':'winter'}.</p>`:''}
     <div class="stack-f" style="margin-top:14px"><div class="g2">${fld('Shape',sel('item',it.id,'shape',{rect:'Rectangular',round:'Round'},it.shape))}${it.shape==='round'?fld('Diameter',sel('item',it.id,'d',Object.fromEntries(TRUNK_D.map(x=>[x,`${x}″ (≈${num(trunkCap({shape:'round',d:x}))} cfm)`])),it.d,'int')):''}</div>
     ${it.shape==='rect'?`<div class="g2">${fld('Width',sel('item',it.id,'tw',Object.fromEntries(TRUNK_W.map(x=>[x,`${x}″`])),it.tw,'int'))}${fld('Height',sel('item',it.id,'th',Object.fromEntries(TRUNK_H.map(x=>[x,`${x}″`])),it.th,'int'))}</div>`:''}
+    <div class="g2">${fld('Elbows',sel('item',it.id,'elbow',Object.fromEntries(Object.entries(ELBOWS).map(([k,v])=>[k,v.n])),it.elbow||'radius'))}${fld('Extra 90° elbows along it',sel('item',it.id,'xelb',Object.fromEntries([0,1,2,3,4,5,6].map(n=>[n,n?String(n):'None'])),it.xelb||0,'int'))}</div>
     <div>${fld('Runs through',sel('item',it.id,'via',Object.assign({'':`Same as floor (${DUCTLOC[floorOf(it.floorId)?.ducts]||'inside'})`},DUCTLOC),it.via||''))}</div></div>
-    ${S&&S.fit&&S.fit!=='plenum'?`<p class="small">${S.fit==='elbow'?'Joins the trunk before it at a right-angle elbow':S.fit==='tee'?'Branches off the side of the trunk before it with a tee':S.fit==='riser'?'Fed by a riser from the air handler, with its elbows':'Continues straight on from the trunk before it'}. Runs past here count about ${Math.round(S.e0)} ft for the elbows and tees on the way.</p>`:''}
+    ${S&&S.fit&&S.fit!=='plenum'?`<p class="small">${S.fit==='elbow'?'Joins the trunk before it at a right-angle elbow':S.fit==='tee'?'Branches off the side of the trunk before it with a tee':S.fit==='riser'?'Fed by a riser from the air handler, with its elbows':'Continues straight on from the trunk before it'}. ${md?.AF.pm?'':` Runs past here count about ${Math.round(S.e0)} ft for the elbows and tees on the way.`}</p>`:''}
     <p class="note">Drag its ends to resize it. Draw another trunk piece starting on this one to branch off or step down in size. Supply runs take off the nearest trunk on their own; to tap one somewhere else, pick <b>Branch</b> and drag from the trunk to the register.</p>`;}
   else if(it.kind==='stair'){const G=M?.G,e=G?.edges.find(x=>x.id===it.id);h=`<h2>Stair</h2><p class="sub">${e?`Connects ${esc(roomById(e.a)?.name)} and ${esc(roomById(e.b)?.name)}`:'Not connected: it needs a room at or right beside it on this floor and on the floor above.'}</p>
     <div class="g2">${fld('Width',inp('item',it.id,'w',ft(it.w).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Length',inp('item',it.id,'d',ft(it.d).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}</div>
@@ -2124,6 +2183,12 @@ function pDucts(){
   const sp=g=>g.cfm/supArea(g.it),fs=floorsSorted(),many=fs.length>1;
   let h=`<h2>Duct layout</h2><p class="sub">${AF?`${ui.mode==='cool'?'Summer':'Winter'}: about ${num(AF.blower)} cfm from the blower to ${AF.regs.length} supply runs`:''}</p>`;
   if(!ahu)h+=`<p class="note">Place the air handler first (Air handler in the toolbar). Trunks and runs start there.</p>`;
+  const pm=AF?.pm;
+  if(pm){const rows=[['Return grilles and ducts',pm.ret],['Filter',pm.filt],['Coil',pm.coil],['Supply plenum, trunks and runs',pm.ps]],mx=Math.max(0.5,pm.esp);
+    h+=`<h3>Static pressure</h3><div class="stats"><div class="stat"><b class="${pm.esp>0.8?'lo':''}">${pm.esp.toFixed(2)}</b><span>in. on the blower (most are rated at 0.5)</span></div><div class="stat"><b>${num(pm.Q)}</b><span>cfm it moves, ${num(pm.Qr)} rated</span></div><div class="stat"><b>${num(pm.watts)}</b><span>watts for the fan, roughly</span></div></div>
+    <div class="bars" style="margin-top:10px">${rows.map(([l,v])=>`<div class="br"><span>${l}</span><span class="bt"><i style="width:${clamp(v/mx*100,0,100)}%;background:var(--${ui.mode})"></i></span><span>${v.toFixed(2)} in.</span></div>`).join('')}</div>
+    <p class="small" style="margin-top:6px">${pm.type==='ecm'?'The variable-speed blower holds its airflow up to about 0.9 in., then falls off.':'A standard blower moves less air as the pressure climbs.'} ${pm.worst?`The run with the least pressure left at its tap is ${esc(pm.worst.r.name)}, at ${pm.worst.pb.tap.toFixed(2)} in.`:''}</p>`;}
+  else if(AF&&AF.regs.length)h+=`<div class="btns"><button class="btn" data-act="pmodel">Use the static pressure model</button></div><p class="small">Models the filter, coil, trunk elbows and the blower’s curve, and shows the pressure budget here.</p>`;
   if(ts.length)h+=`<h3>Trunks</h3><div class="tbl"><table class="stack"><thead><tr><th>Trunk</th><th>Size</th><th>Length</th><th>Air</th><th>Speed</th></tr></thead><tbody>${ts.map(t=>{const S=AF?.net?.segs.get(t.id),v=S&&S.cfm>0?S.cfm/trunkArea(t):0;
     return `<tr data-sel="${t.id}"><td>${trunkName(t)}${many?` · ${esc(floorOf(t.floorId)?.name)}`:''}</td><td>${trunkTxt(t)}</td><td>${ft(trunkLen(t))}</td><td>${S?num(S.cfm)+' cfm':'not connected'}</td><td class="${v>900?'lo':''}">${S?num(v)+' ft/min':'—'}</td></tr>`;}).join('')}</tbody></table></div>`;
   if(AF&&AF.regs.length){const rows=AF.regs.slice().sort((a,b)=>fs.indexOf(floorOf(a.r.floorId))-fs.indexOf(floorOf(b.r.floorId)));
@@ -2232,7 +2297,10 @@ function pHouse(){
    ${fld('Allow backup heat only below, °F',inp('set','s','auxBelow',st.auxBelow??'','tl','min="-20" max="60" placeholder="Whenever it’s needed"'))}`;})()}
    ${st.system==='none'?'':`<div class="g2">${fld('Cooling airflow, cfm',inp('set','s','blowerCool',st.blowerCool,'num','min="0" max="3000" step="25"'))}${fld('Heating airflow, cfm',inp('set','s','blowerHeat',st.blowerHeat,'num','min="0" max="3000" step="25"'))}</div><p class="small" style="margin-top:-4px">0 means automatic${st.system==='heatpump'?': 400 cfm per ton for cooling, and heating uses the cooling airflow':''}.</p>${M?(()=>{const c=M.cool.AF,h=M.heat.AF,held=[c,h].some(a=>a.blower<0.95*a.blowerNom),pt=a=>num(a.blower/st.tons);
      return `<p class="small">Actually moving about ${num(c.blower)} cfm in summer (${pt(c)} per ton) and ${num(h.blower)} in winter${st.system==='heatpump'?` (${pt(h)} per ton)`:''}.${held?' Your supply runs or returns hold it below the setting.':''} ${st.system==='heatpump'?'Heat pumps are rated at about 400 cfm per ton. More air gives slightly more capacity but cooler air at the registers in winter and less dehumidifying in summer, and the ducts lose more if they leak.':'AC is rated at about 400 cfm per ton. More air gives slightly more cooling but less dehumidifying. Furnace output doesn’t change with airflow; more air just comes out cooler.'}</p>`;})():''}<div class="g2">${fld('Fan',sel('set','s','fan',{auto:'Auto',on:'On all the time'},st.fan))}</div>`}</div></div>
-  ${st.system==='none'?'':`<div class="sec"><h3>Ducts</h3><div class="g2">${fld('Duct insulation',sel('set','s','ductR',{4:'R-4',6:'R-6',8:'R-8'},st.ductR,'num'))}${fld('Duct sealing',sel('set','s','ductLeak',LEAK,st.ductLeak))}</div></div>`}
+  ${st.system==='none'?'':`<div class="sec"><h3>Ducts</h3><div class="g2">${fld('Duct insulation',sel('set','s','ductR',{4:'R-4',6:'R-6',8:'R-8'},st.ductR,'num'))}${fld('Duct sealing',sel('set','s','ductLeak',LEAK,st.ductLeak))}</div>
+   <div class="g2" style="margin-top:10px">${fld('Airflow model',sel('set','s','airModel',AIRMODELS,st.airModel))}${st.airModel==='pressure'?fld('Blower',sel('set','s','blower',Object.fromEntries(Object.entries(BLOWERS).map(([k,v])=>[k,v.n])),st.blower)):''}</div>
+   ${st.airModel==='pressure'?`<div class="g2">${fld('Filter',sel('set','s','filter',Object.fromEntries(Object.entries(FILTERS).map(([k,v])=>[k,v.n])),st.filter))}</div>`:''}
+   <p class="small">${st.airModel==='pressure'?'Adds up the static pressure through the filter, coil, returns, trunks, elbows, taps and runs, and finds where the blower’s curve meets it. Set trunk elbows, run bends and duct types for it to use. The Ducts view shows the pressure budget.':'Uses duct sizes and lengths with rules of thumb. Switch to Static pressure to model the filter, coil, elbows and the blower’s curve.'}</p></div>`}
   <div class="sec"><h3>Floors</h3>${fs.slice().reverse().map(f=>`<div class="box"><div class="stack-f">${fld('Name',inp('floor',f.id,'name',f.name,'str'))}
    ${fld('This level is',sel('floor',f.id,'lvl',LVL,f.grade?'grade':f.kind))}
    ${(()=>{if(f.grade)return '';const below=fs.slice(0,fs.indexOf(f)),cur=f.on&&floorOf(f.on);if(cur&&cur!==f&&!below.includes(cur))below.push(cur);return below.length?fld('Sits directly on top of',sel('floor',f.id,'on',Object.fromEntries([['','Work it out from the plan'],...below.map(g=>[g.id,g.name])]),f.on||'')):'';})()}
@@ -2312,6 +2380,7 @@ $('#pbody').addEventListener('click',e=>{
   else if(a==='import')$('#importer').click();
   else if(a==='addFloor'){const top=floorsSorted().filter(f=>f.kind!=='below').pop();change(()=>{const f={id:uid('f'),name:`Floor ${H.floors.filter(x=>x.kind!=='below').length+1}`,level:(top?top.level:0)+1,ducts:top?.ducts==='basement'?'conditioned':(top?.ducts||'attic'),foundation:'slab',kind:'above'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});fitView();}
   else if(a==='addBase'){const low=floorsSorted()[0];change(()=>{const f={id:uid('f'),name:'Basement',level:low.level-1,ducts:'conditioned',foundation:'slab',kind:'below'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});}
+  else if(a==='pmodel'){change(()=>{H.settings.airModel='pressure';});toast('Static pressure model on. Set the blower and filter under House → Ducts.');}
   else if(a==='untap'){change(()=>{const it=itemById(id);if(it)it.tap=null;});}
   else if(a==='delFloor'){if(!b.dataset.armed){b.dataset.armed='1';b.textContent='Tap again to delete';return;}change(()=>{const rids=new Set(H.rooms.filter(r=>r.floorId===id).map(r=>r.id));H.rooms=H.rooms.filter(r=>r.floorId!==id);H.items=H.items.filter(i=>!(i.roomId&&rids.has(i.roomId))&&i.floorId!==id);H.floors=H.floors.filter(f=>f.id!==id);fixUi();});}
 });
@@ -2325,6 +2394,9 @@ function runAction(a){if(!a)return;
   if(a.fn==='transfer'){change(()=>{const d=itemById(a.id);if(d){d.relief='transfer';d.rs=a.size||96;}});toast('Transfer grille added to the door');}
   else if(a.fn==='shade'){change(()=>{const w=itemById(a.id);if(w)w.shade='exterior';});toast('Exterior shade added');}
   else if(a.fn==='fan'){change(()=>{H.settings.fan='on';});toast('Fan set to run all the time');}
+  else if(a.fn==='elbow'){change(()=>{const t=itemById(a.id);if(t)t.elbow='vanes';});toast('Turning vanes added');}
+  else if(a.fn==='filter'){change(()=>{H.settings.filter='media';});toast('Filter set to a 4–5″ media cabinet');}
+  else if(a.fn==='ductsView'){ui.view='ducts';renderViews();requestPlan();savePrefs();if(!ui.sel){ui.tab='sel';renderTabs();renderPanel();}}
   else if(a.fn==='grille'){change(()=>{const it=itemById(a.id);if(it)it.grille=a.g;});toast(`Register changed to ${a.g.replace('x',' × ')}`);}
   else if(a.fn==='upsize'){change(()=>{const it=itemById(a.id);if(it){it.size=a.size;it.shape='round';}});toast(`Run upsized to ${a.size}″`);}
   else if(a.fn==='addSup'){const r=roomById(a.id);if(r){change(()=>addSupplyTo(r));selectObj(ui.sel);}}
