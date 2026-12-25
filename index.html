@@ -384,7 +384,10 @@ const MOUNTS={ceiling:'Ceiling',high:'High on a wall',floor:'Floor or low wall'}
 const RMOUNTS={high:'High on a wall',low:'Low on a wall',ceiling:'Ceiling',floor:'Floor'};
 const SIZES=[4,5,6,7,8,9,10,12];
 const CAP={4:35,5:60,6:100,7:140,8:200,9:270,10:340,12:550};
-const RET_SIZES=['10x10','12x12','14x14','12x20','14x20','16x20','20x20','20x25','20x30','24x24','24x30'];
+const RET_SIZES=['6x6','6x10','6x12','8x8','8x10','8x14','10x10','12x12','10x20','14x14','12x20','14x20','16x20','20x20','20x25','20x30','24x24','24x30'];
+const RDUCTS=[0,5,6,7,8,10,12,14,16];
+// a round return duct carries about 700 ft/min before it gets loud and restrictive
+const rdCap=d=>Math.round(Math.PI*d*d/4/144*700);
 const TG_SIZES=['10x6','12x6','14x6','12x8','14x8','16x8','20x8','24x8','20x10','24x10','24x12','30x12'];
 const FACES=[[0,'North'],[45,'Northeast'],[90,'East'],[135,'Southeast'],[180,'South'],[225,'Southwest'],[270,'West'],[315,'Northwest']];
 const CLIMATES=[
@@ -397,7 +400,7 @@ const CLIMATES=[
  {id:'seattle',n:'Seattle, WA',lat:47.5,w:26,s:84,m:'dry',r:18},{id:'custom',n:'Custom',lat:40,w:15,s:90,m:'mixed',r:18}];
 const MOIST={humid:{n:'Humid',gr:40,shr:0.72},mixed:{n:'In between',gr:25,shr:0.77},dry:{n:'Dry',gr:0,shr:0.88}};
 const retArea=s=>{const [a,b]=String(s).split('x').map(Number);return (a||14)*(b||20);};
-const retCapOf=it=>retArea(it.sz)*2;
+const retCapOf=it=>it.rd?Math.min(retArea(it.sz)*2,rdCap(it.rd)):retArea(it.sz)*2;
 const damperF=p=>0.04+0.96*Math.pow(clamp(p,0,100)/100,1.6);
 const invDamper=f=>100*Math.pow(clamp((f-0.04)/0.96,0,1),1/1.6);
 
@@ -536,7 +539,7 @@ function normalize(h){
       it.a={roomId:it.a.roomId,rx:+it.a.rx||0,ry:+it.a.ry||0};it.b={roomId:it.b.roomId,rx:+it.b.rx||0,ry:+it.b.ry||0};it.size=XSIZES.includes(+it.size)?+it.size:8;it.fan=XFANS.includes(+it.fan)?+it.fan:0;it.run=XRUN[it.run]?it.run:'auto';}
     else if(!fids.has(it.floorId))return false;
     if(it.kind==='supply'){it.size=SIZES.includes(+it.size)?+it.size:6;it.mount=MOUNTS[it.mount]?it.mount:'floor';it.via=DUCTLOC[it.via]?it.via:'';it.damper=Object.assign({cool:100,heat:100},it.damper||{});it.len=+it.len||0;it.rx=+it.rx||0;it.ry=+it.ry||0;}
-    if(it.kind==='return'){it.sz=RET_SIZES.includes(it.sz)?it.sz:'14x20';it.mount=RMOUNTS[it.mount]?it.mount:'low';it.rx=+it.rx||0;it.ry=+it.ry||0;}
+    if(it.kind==='return'){it.sz=RET_SIZES.includes(it.sz)?it.sz:'14x20';it.rd=RDUCTS.includes(+it.rd)?+it.rd:0;it.mount=RMOUNTS[it.mount]?it.mount:'low';it.rx=+it.rx||0;it.ry=+it.ry||0;}
     if(it.kind==='tstat'){it.rx=+it.rx||0;it.ry=+it.ry||0;}
     if(it.kind==='mini'){it.cap=MINI_CAPS.includes(+it.cap)?+it.cap:9000;it.mount=MINI_MOUNT[it.mount]?it.mount:'wall';it.cold=MINI_COLD[it.cold]?it.cold:'std';it.sense=MINI_SENSE[it.sense]?it.sense:'head';for(const k of ['setC','setH'])it[k]=it[k]!=null&&it[k]!==''&&isFinite(+it[k])?clamp(+it[k],50,90):null;it.rx=+it.rx||0;it.ry=+it.ry||0;}
     if(it.kind==='mts'){it.headId=String(it.headId||'');it.rx=+it.rx||0;it.ry=+it.ry||0;}
@@ -1058,9 +1061,10 @@ function findIssues(m){
     add({sev:short?3:1,s:'heat',t:`Below about ${Math.round(eq.bp)}°F the heat pump needs backup heat`,b:`At ${st.winterOut}°F it makes about ${num(eq.hpAt)} Btu/h against ${num(eq.hpNeed)} the house needs from it, counting duct losses${eq.heads?' and leaving out what the mini-splits cover':''}. ${short?(st.auxKw>0&&!eq.auxAt?`Backup heat is set to stay off above ${st.auxBelow}°F, so it falls short until then.`:st.auxKw>0?'Even with the backup strips it falls short: add backup heat, or check that its capacity under House matches your model’s spec sheet.':'It has no backup heat, so the house falls behind. If your model holds more heat in the cold, enter its ratings under House → Heating output.'):`The ${st.auxKw} kW backup strips cover the gap, at a higher running cost.`} Heat pump air also comes out at about 90–100°F, so it can feel cool near registers.`});}
   const AFc=m.cool.AF;
   if(rets.length&&AFc.retCap<0.9*AFc.blowerNom){const needA=(AFc.blowerNom-AFc.retCap)/2,sz=RET_SIZES.find(s=>retArea(s)>=needA)||'24x30';
-    add({sev:AFc.retCap<0.7*AFc.blowerNom?3:2,s:'both',t:'Return grilles are too small for the blower',b:`Your returns pass about ${num(AFc.retCap)} cfm quietly, but the blower is built for ${num(AFc.blowerNom)}. That chokes airflow to every room, makes grilles whistle and raises bills. Add about ${Math.round(needA)} sq in of return grille (for example one ${sz.replace('x','″ × ')}″), ideally on the floor or in the rooms that run hot or cold.`});}
+    add({sev:AFc.retCap<0.7*AFc.blowerNom?3:2,s:'both',t:'Return grilles are too small for the blower',b:`Your returns pass about ${num(AFc.retCap)} cfm quietly, but the blower is built for ${num(AFc.blowerNom)}. That chokes airflow to every room, makes grilles whistle and raises bills. Add about ${Math.round(needA)} sq in of return grille (for example one ${sz.replace('x','″ × ')}″), ideally on the floor or in the rooms that run hot or cold.${rets.some(q=>q.rd&&rdCap(q.rd)<retArea(q.sz)*2)?' Some returns are held back by the small duct behind them, so a bigger grille alone won’t help those.':''}`});}
   for(const it of rets){const a=Math.max(m.cool.AF.arr.get(it.roomId)||0,m.heat.AF.arr.get(it.roomId)||0)/Math.max(1,rets.filter(q=>q.roomId===it.roomId).length);const fpm=a/(retArea(it.sz)/144*0.75);
-    if(fpm>600)add({sev:2,s:'both',t:`The return in ${roomById(it.roomId)?.name} is overloaded`,b:`About ${Math.round(a)} cfm pulls through a ${it.sz.replace('x','″ × ')}″ grille, roughly ${Math.round(fpm)} ft/min across its face. Above about 500 ft/min returns get noisy and restrictive. Use a larger grille or add another return.`,a:[{l:'Show me',sel:it.id}]});}
+    if(it.rd&&a>rdCap(it.rd)*1.1){const nd=RDUCTS.find(d=>d>it.rd&&rdCap(d)>=a);add({sev:a>rdCap(it.rd)*1.5?3:2,s:'both',t:`The duct behind the return in ${roomById(it.roomId)?.name} is too small`,b:`About ${Math.round(a)} cfm has to get back through a ${it.rd}″ duct, which carries about ${rdCap(it.rd)} cfm before it gets loud and starts choking the system.${nd?` A ${nd}″ duct carries about ${rdCap(nd)}.`:' Add a second return.'}`,a:nd?[{l:`Use a ${nd}″ duct`,fn:'rduct',id:it.id,d:nd},{l:'Show me',sel:it.id}]:[{l:'Show me',sel:it.id}]});}
+    else if(fpm>600)add({sev:2,s:'both',t:`The return in ${roomById(it.roomId)?.name} is overloaded`,b:`About ${Math.round(a)} cfm pulls through a ${it.sz.replace('x','″ × ')}″ grille, roughly ${Math.round(fpm)} ft/min across its face. Above about 500 ft/min returns get noisy and restrictive. Use a larger grille or add another return.`,a:[{l:'Show me',sel:it.id}]});}
   // pressure: report each closed-door bottleneck once, with the rooms that drain through it
   const cz=m.czones;
   for(const Z of cz){const r=Z.r,ids=new Set(Z.parts.map(p=>p.id));
@@ -1830,9 +1834,10 @@ function pItem(it){
     <div class="btns"><button class="btn" data-act="xrev" data-id="${it.id}">Reverse direction</button></div>
     <p class="note">${it.fan>0?`The fan pulls air from ${esc(ra.name)} and blows it into ${esc(rb.name)}. “Only when it helps” runs it when ${esc(ra.name)} is closer to the thermostat setting, the usual way to share a mini-split’s air. The same amount of air has to find its way back, so leave a path open.`:'With no fan, air moves on its own. Warm air rises through it, so between floors it moves the most air when the lower room is warmer, as in winter. On one floor it moves very little. Add a booster fan for a steady flow.'}</p>`;}
   else if(it.kind==='return'){const a=Math.max(M?.cool.AF.arr.get(it.roomId)||0,M?.heat.AF.arr.get(it.roomId)||0),n=H.items.filter(q=>q.kind==='return'&&q.roomId===it.roomId).length||1,fpm=a/n/(retArea(it.sz)/144*0.75);
-    h=`<h2>Return grille</h2><p class="sub">${esc(r.name)}</p><div class="stats"><div class="stat"><b>${Math.round(a/n)}</b><span>cfm arriving</span></div><div class="stat"><b>${num(retCapOf(it))}</b><span>cfm it passes quietly</span></div><div class="stat"><b class="${fpm>500?'lo':''}">${Math.round(fpm)}</b><span>ft/min at the face</span></div></div>
+    h=`<h2>Return grille</h2><p class="sub">${esc(r.name)}</p><div class="stats"><div class="stat"><b class="${a/n>retCapOf(it)*1.05?'lo':''}">${Math.round(a/n)}</b><span>cfm arriving</span></div><div class="stat"><b>${num(retCapOf(it))}</b><span>cfm it passes quietly${it.rd&&rdCap(it.rd)<retArea(it.sz)*2?`, held back by its ${it.rd}″ duct`:''}</span></div><div class="stat"><b class="${fpm>500?'lo':''}">${Math.round(fpm)}</b><span>ft/min at the face</span></div></div>
     <div class="g2" style="margin-top:14px">${fld('Grille size, inches',sel('item',it.id,'sz',Object.fromEntries(RET_SIZES.map(s=>[s,s.replace('x',' × ')])),it.sz))}${fld('Mounted',sel('item',it.id,'mount',RMOUNTS,it.mount))}</div>
-    <p class="note">High returns pull the hottest air in summer; low returns pull the coldest air in winter. Keep returns out of kitchens, bathrooms and closets.</p>`;}
+    <div style="margin-top:10px">${fld('Duct behind it',sel('item',it.id,'rd',Object.fromEntries(RDUCTS.map(d=>[d,d?`${d}″ round, about ${rdCap(d)} cfm`:'Big enough'])),it.rd||0,'int'))}</div>
+    <p class="note">A small grille, or a big grille on a small duct, limits how much air gets back to the blower. Returns that can’t keep up starve every room and make the blower work harder. High returns pull the hottest air in summer; low returns pull the coldest air in winter. Keep returns out of kitchens, bathrooms and closets.</p>`;}
   else if(it.kind==='door'){const G=M?.G,o=G?.other[it.id];const fl=md?.AF.flows.get(it.id);const e=G?.edges.find(x=>x.id===it.id);const dp=fl&&e&&e.cap3<1e4?3*Math.pow(fl.f/e.cap3,2):0;
     h=`<h2>${it.type==='opening'?'Opening':it.type==='exterior'?'Exterior door':'Door'}</h2><p class="sub">${esc(r.name)}${o?` ↔ ${esc(o.name)}`:' to outside'}</p>
     ${fl?`<p>${Math.round(fl.f)} cfm flows from ${esc(roomById(fl.from)?.name)} to ${esc(roomById(fl.to)?.name)}${dp>=0.5?`, building up <b class="${dp>3?'lo':''}">${dp.toFixed(1)} Pa</b>`:''}.</p>`:''}
@@ -2053,6 +2058,7 @@ function runAction(a){if(!a)return;
   else if(a.fn==='miniCap'){const it=itemById(a.id);if(it){change(()=>{it.cap=a.cap;});toast(`Head set to ${num(a.cap)} Btu/h`);}}
   else if(a.fn==='mts'){const it=itemById(a.id);if(it){change(()=>{it.sense='wall';ensureMts(it);ui.sel=mtsOf(it)?.id||it.id;ui.tab='sel';});toast('Wall thermostat added. Drag it where you’d mount it.');}}
   else if(a.fn==='miniCold'){const it=itemById(a.id);if(it){change(()=>{it.cold='hyper';});toast('Switched to a cold-climate model');}}
+  else if(a.fn==='rduct'){const it=itemById(a.id);if(it){change(()=>{it.rd=a.d;});toast(`Return duct set to ${a.d}″`);}}
   else if(a.fn==='xsize'){const it=itemById(a.id);if(it){change(()=>{it.size=a.size;});toast(`Duct set to ${a.size}″`);}}
 }
 function selectObj(id){const o=objById(id);if(!o)return;const fid=roomById(id)?o.floorId:itemFloor(o);if(fid&&fid!==ui.floorId){ui.floorId=fid;fieldDirty=true;renderFloors();fitView();}ui.sel=id;ui.tab='sel';renderTabs();renderPanel();requestPlan();
