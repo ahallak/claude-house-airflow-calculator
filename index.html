@@ -179,7 +179,7 @@ tr.lv{cursor:default;background:none!important}.lv th{text-align:left;padding:16
 .duct{fill:none;stroke-linejoin:round;opacity:.32}.duct.up{stroke-dasharray:.55 .45}.duct.dv{opacity:.55}
 .trk{fill:none;stroke-linecap:butt;opacity:.42}.trkg{opacity:.42}.trkg.hot{opacity:.8}.trkg .trk{opacity:1;stroke-linecap:square}.duct.flex{stroke-dasharray:.22 .1}
 .tap{fill:var(--paper);stroke-width:1.6;vector-effect:non-scaling-stroke;cursor:grab}.tap.cool{stroke:var(--cool)}.tap.heat{stroke:var(--heat)}.tap.pin.cool{fill:var(--cool)}.tap.pin.heat{fill:var(--heat)}.tap.on{stroke:var(--acc);stroke-width:2.6}.snapr{fill:none;stroke:var(--acc);stroke-width:.12;stroke-dasharray:.4 .3;opacity:.85}.brp{fill:none;stroke:var(--acc);stroke-width:.3;stroke-dasharray:.22 .1}.trk.cool{stroke:var(--cool)}.trk.heat{stroke:var(--heat)}.trk.fast{stroke:var(--short);opacity:.75}.trk.bad{stroke:#e8251a;opacity:.85}.trk.off{stroke:var(--mute);opacity:.35}
-.trk.prev{stroke:var(--acc);opacity:.65}.trk-ghost{fill:none;stroke:var(--mute);opacity:.22}.trk-riser{fill:none;stroke:var(--mute);stroke-width:.22;stroke-dasharray:.5 .4;opacity:.8}
+.trk.prev{stroke:var(--acc);opacity:.65}.trk-ghost{fill:none;stroke:var(--mute);opacity:.22}.trk-ghost.br{opacity:.32}.il.mute{fill:var(--mute)}.trk-riser{fill:none;stroke:var(--mute);stroke-width:.22;stroke-dasharray:.5 .4;opacity:.8}
 line.hit{stroke:transparent;fill:none}.hnd{fill:var(--paper);stroke:var(--acc);stroke-width:2;vector-effect:non-scaling-stroke;cursor:move}.rsr{stroke:none;opacity:.7}.rsr.cool{fill:var(--cool)}.rsr.heat{fill:var(--heat)}
 .il.fast{fill:var(--short)}.il.bad{fill:#e8251a}.sw{display:inline-block;width:14px;height:6px;border-radius:2px;margin-right:5px;vertical-align:middle}.sw.ok{background:var(--ink);opacity:.45}.sw.fast{background:var(--short)}.sw.bad{background:#e8251a}
 .duct.cool{stroke:var(--cool)}.duct.heat{stroke:var(--heat)}
@@ -1529,14 +1529,16 @@ function drawXfer(it,end,md,s){
 let ductLab=[];
 function drawDucts(f,md,s,ahu){
   const o=[],mode=ui.mode,dv=ui.view==='ducts',AF=md?.AF,net=AF?.net,fz=clamp(11/s,0.4,1.05);let d='',df='',dd='',vis='',hot='',hit='',rz='';const taps=[];
-  if(AF&&ahu&&(ui.ducts||dv||ui.tool==='branch'))for(const g of AF.regs){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,on=g.r.floorId===f.id,fl=g.it.duct&&g.it.duct!=='rigid';
+  const br=ui.tool==='branch';
+  if(AF&&ahu&&(ui.ducts||dv||br))for(const g of AF.regs){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,on=g.r.floorId===f.id,fl=g.it.duct&&g.it.duct!=='rigid';
     if(!g.to){if(on){const p=`M${ahu.x} ${ahu.y}H${px}V${py}`;if(fl)df+=p;else d+=p;}continue;}
-    const tf=g.to.S.t.floorId===f.id;if(tf)taps.push(g);if(ui.tapPrev&&ui.tapPrev.id===g.it.id)continue;
+    const tf=g.to.S.t.floorId===f.id;if(tf||(on&&(dv||br)))taps.push(g);if(ui.tapPrev&&ui.tapPrev.id===g.it.id)continue;
     const t=g.to.S.t,hz=Math.abs(t.y2-t.y1)<1e-6,p=hz?`M${g.to.x} ${g.to.y}V${py}H${px}`:`M${g.to.x} ${g.to.y}H${px}V${py}`;
     if(on&&tf){if(fl)df+=p;else d+=p;}else if(on)dd+=p;}
   if(d)o.push(`<path d="${d}" class="duct ${mode}${dv?' dv':''}" stroke-width=".32"/>`);if(df)o.push(`<path d="${df}" class="duct flex ${mode}${dv?' dv':''}" stroke-width=".32"/>`);if(dd)o.push(`<path d="${dd}" class="duct ${mode} up" stroke-width=".32"/>`);
   for(const t of H.items){if(t.kind!=='trunk')continue;const w=Math.max(0.45,(t.shape==='round'?t.d:t.tw)/12),sl=itemSel(t.id);
-    if(t.floorId!==f.id){if(dv)o.push(`<line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk-ghost" stroke-width="${w}"/>`);continue;}
+    if(t.floorId!==f.id){if(dv||br){o.push(`<line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk-ghost${br?' br':''}" stroke-width="${w}"/>`);
+        if(br&&s>=6){const hz=Math.abs(t.y2-t.y1)<1e-6,mx=(t.x1+t.x2)/2,my=(t.y1+t.y2)/2;ductLab.push({t:`${trunkName(t)} · ${floorOf(t.floorId)?.name}`,cls:'il mute',c:hz?[[mx,my-w/2-0.55,'middle'],[mx,my+w/2+0.55,'middle']]:[[mx+w/2+0.35,my,'start'],[mx-w/2-0.35,my,'end']]});}}continue;}
     const S=net?.segs.get(t.id),v=S&&S.cfm>0?S.cfm/trunkArea(t):0,cls=!S?' off':v>1100?' bad':v>900?' fast':'',ln=`<line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="trk ${mode}${cls}" stroke-width="${w}"/>`;
     if(cls===' fast'||cls===' bad')hot+=ln;else vis+=ln;
     hit+=`<g data-id="${t.id}" class="it${sl}"><line x1="${t.x1}" y1="${t.y1}" x2="${t.x2}" y2="${t.y2}" class="hit" stroke-width="${Math.max(w,1.4)}"/>${sl?[1,2].map(n=>`<circle cx="${t['x'+n]}" cy="${t['y'+n]}" r="${Math.max(0.4,7/s)}" class="hnd" data-id="${t.id}" data-end="${n}"/>`).join(''):''}</g>`;
@@ -1551,15 +1553,16 @@ function drawDucts(f,md,s,ahu){
   for(const g of taps){const tp=ui.tapPrev&&ui.tapPrev.id===g.it.id?ui.tapPrev:null,x=tp?tp.x:g.to.x,y=tp?tp.y:g.to.y;
     if(tp&&g.r.floorId===f.id){const px=g.r.x+g.it.rx,py=g.r.y+g.it.ry,t=itemById(tp.t),hz=t&&Math.abs(t.y2-t.y1)<1e-6;o.push(`<path d="${hz?`M${x} ${y}V${py}H${px}`:`M${x} ${y}H${px}V${py}`}" class="brp"/>`);}
     o.push(`<circle cx="${x}" cy="${y}" r="${tr}" class="tap ${mode}${g.to.pinned||tp?' pin':''}${ui.sel===g.it.id?' on':''}" data-id="${g.it.id}" data-tap="1"><title>${esc(g.r.name)} branch</title></circle>`);}
+  if(br&&ui.bstart){const a=ui.bstart;o.push(`<circle cx="${a.x}" cy="${a.y}" r="${Math.max(0.7,11/s)}" class="snapr"${a.floorId!==f.id?' opacity=".45"':''}/>`);}
   if(ui.brPrev&&ui.brPrev.floorId===f.id){const p=ui.brPrev;o.push(`<path d="M${p.x1} ${p.y1}L${p.x2} ${p.y2}" class="brp"/><circle cx="${p.x1}" cy="${p.y1}" r="${tr}" class="tap ${mode} pin"/>`);}
   if(ui.trkPrev&&ui.trkPrev.floorId===f.id){const p=ui.trkPrev;o.push(`<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" class="trk prev" stroke-width="1.2"/><text x="${p.x2}" y="${p.y2-1}" class="il" font-size="${fz}" stroke-width="${fz*0.25}" text-anchor="middle">${ft(trunkLen(p))}</text>`);}
   if(ahu&&ahu.floorId===f.id&&ui.tool==='trunk')o.push(`<circle cx="${ahu.x}" cy="${ahu.y}" r="2" class="snapr"/>`);
   return o.join('');}
-function nearTrunk(p,fid,maxd){let b=null;for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid)continue;const n=segNear(p,t);if(n.d<=maxd&&(!b||n.d<b.dist))b={t,x:n.x,y:n.y,d:Math.abs(n.x-t.x1)+Math.abs(n.y-t.y1),dist:n.d};}return b;}
+function nearTrunk(p,fid,maxd,other){let b=null;for(const t of H.items){if(t.kind!=='trunk'||(other?t.floorId===fid:t.floorId!==fid))continue;const n=segNear(p,t);if(n.d<=maxd&&(!b||n.d<b.dist))b={t,x:n.x,y:n.y,d:Math.abs(n.x-t.x1)+Math.abs(n.y-t.y1),dist:n.d};}return b;}
 function nearSupply(p,fid,maxd){let b=null;for(const it of H.items){if(it.kind!=='supply')continue;const r=roomById(it.roomId);if(!r||r.floorId!==fid)continue;const dd=Math.hypot(r.x+it.rx-p.x,r.y+it.ry-p.y);if(dd<=maxd&&(!b||dd<b.dd))b={it,x:r.x+it.rx,y:r.y+it.ry,dd};}return b;}
-function branchEnd(p,fid){const g=nearSupply(p,fid,1.1);if(g)return {kind:'reg',it:g.it,x:g.x,y:g.y};const n=nearTrunk(p,fid,1.5);return n?{kind:'trunk',...n}:null;}
+function branchEnd(p,fid){const g=nearSupply(p,fid,1.1);if(g)return {kind:'reg',it:g.it,x:g.x,y:g.y,floorId:fid};const n=nearTrunk(p,fid,1.5)||nearTrunk(p,fid,1.5,true);return n?{kind:'trunk',...n,floorId:n.t.floorId}:null;}
 function connectBranch(it,n){change(()=>{it.feed=n.t.id;it.tap={t:n.t.id,d:Math.round(n.d*10)/10};if(!it.duct||it.duct==='rigid')it.duct='flex';ui.sel=it.id;ui.tab='sel';});
-  toast(`${roomById(it.roomId)?.name} now taps off ${trunkName(n.t)} with flex duct. Set its duct type and bends in the panel.`);}
+  toast(`${roomById(it.roomId)?.name} now taps off ${trunkName(n.t)}${n.t.floorId!==roomById(it.roomId)?.floorId?` on ${floorOf(n.t.floorId)?.name}`:''} with flex duct. Set its duct type and bends in the panel.`);}
 function trunkSnap(p,fid,except){const ahu=H.items.find(i=>i.kind==='ahu');if(ahu&&ahu.floorId===fid&&Math.hypot(p.x-ahu.x,p.y-ahu.y)<=2)return {x:ahu.x,y:ahu.y};
   let b=null;for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid||t.id===except)continue;for(const e of [{x:t.x1,y:t.y1},{x:t.x2,y:t.y2}]){const dd=Math.hypot(p.x-e.x,p.y-e.y);if(dd<=1.25&&(!b||dd<b.d))b={x:e.x,y:e.y,d:dd};}}if(b)return b;
   for(const t of H.items){if(t.kind!=='trunk'||t.floorId!==fid||t.id===except)continue;const n=segNear(p,t);if(n.d<=1&&(!b||n.d<b.d))b=n;}if(b)return {x:b.x,y:b.y};
@@ -1712,7 +1715,7 @@ function renderOverlays(){
   else if(ui.view==='air')lg.innerHTML=`<div>${H.items.some(i=>i.kind==='mini')?'Air or mini-split output':'Air delivered'} vs. what the room needs</div><div class="gb" style="background:linear-gradient(90deg,${rgb(mixc(P.paper,P.short,0.75))},${rgb(P.paper)},${rgb(mixc(P.paper,P.over,0.6))})"></div><div class="lr"><span>50%</span><span>100%</span><span>150%</span></div>`;
   else if(ui.view==='ducts')lg.innerHTML=`<div>Air speed in the ducts</div><div class="lr" style="justify-content:flex-start;gap:12px;flex-wrap:wrap"><span><i class="sw ok"></i>Fine</span><span><i class="sw fast"></i>Fast, may be noisy</span><span><i class="sw bad"></i>Too fast</span></div><div class="lr" style="margin-top:4px"><span>Aim under 700 ft/min in runs, 900 in trunks</span></div>`;
   else lg.innerHTML=`<div>${mode==='cool'?'Peak heat gain':'Design heat loss'} per square foot</div><div class="gb" style="background:linear-gradient(90deg,${rgb(P.paper)},${rgb(mixc(P.paper,P.acc,0.7))})"></div><div class="lr"><span>0</span><span>45+ Btu/h·ft²</span></div><div class="lr" style="margin-top:4px"><span>Registers show Btu/h while running</span></div>`;
-  const tips={mini:'Tap inside a room to place a mini-split head. It snaps to the nearest wall.',xfer:ui.xstart?'Now tap the room the air goes to. Use the level buttons above if it’s on another floor.':'Tap the room the air comes from, then the room it goes to. They can be on different levels.',select:'Tap a room or part to select it, then drag to move it. Right-click for more, like copy, rotate and move to another floor. Drag anywhere else to pan; pinch or scroll to zoom.',room:'Drag to draw a room; edges snap to neighbors. A tap drops a 12′ × 12′ room.',supply:'Tap inside a room to add a supply register.',return:'Tap inside a room to add a return grille.',door:'Tap a wall to add a door. Make it an open archway in the panel.',window:'Tap an outside wall to add a window.',stair:'Tap to place a stair. It links this floor with the one above.',tstat:'Tap a room to put the thermostat there.',ahu:'Tap where the furnace or air handler sits. Duct lengths run from here.',trunk:'Drag along where a rigid trunk runs, starting at the air handler’s ring. Start on another trunk to branch off it or step down in size.',branch:'Drag from a trunk to a supply register, or the other way, to tap a branch off the trunk there. Drag a tap’s dot along the trunk to move it.'};
+  const tips={mini:'Tap inside a room to place a mini-split head. It snaps to the nearest wall.',xfer:ui.xstart?'Now tap the room the air goes to. Use the level buttons above if it’s on another floor.':'Tap the room the air comes from, then the room it goes to. They can be on different levels.',select:'Tap a room or part to select it, then drag to move it. Right-click for more, like copy, rotate and move to another floor. Drag anywhere else to pan; pinch or scroll to zoom.',room:'Drag to draw a room; edges snap to neighbors. A tap drops a 12′ × 12′ room.',supply:'Tap inside a room to add a supply register.',return:'Tap inside a room to add a return grille.',door:'Tap a wall to add a door. Make it an open archway in the panel.',window:'Tap an outside wall to add a window.',stair:'Tap to place a stair. It links this floor with the one above.',tstat:'Tap a room to put the thermostat there.',ahu:'Tap where the furnace or air handler sits. Duct lengths run from here.',trunk:'Drag along where a rigid trunk runs, starting at the air handler’s ring. Start on another trunk to branch off it or step down in size.',branch:ui.bstart?(ui.bstart.kind==='trunk'?'Now tap the supply register this branch feeds. Use the level buttons above if it’s on another floor. Esc cancels.':'Now tap the trunk this branch comes off. Trunks on other floors show faintly; you can tap one, or switch floors with the level buttons. Esc cancels.'):'Drag from a trunk to a supply register to tap a branch off it, or tap one end and then the other, even on another floor. Trunks on other floors show faintly. Drag a tap’s dot to move it.'};
   $('#tip').textContent=tips[ui.tool]||'';$('#tip').hidden=ui.tool==='select'&&tipSeen;
   box.className='planbox'+(ui.tool==='select'?'':' tool-place');
 }
@@ -1853,7 +1856,7 @@ svg.addEventListener('pointermove',e=>{
   if(!drag)return;const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
   if(!drag.moved){if(Math.hypot(dx,dy)<6)return;drag.moved=true;if(drag.type==='move'||drag.type==='resize')pushHist();}
   const w=toWorld(e.clientX,e.clientY),wdx=w.x-drag.w.x,wdy=w.y-drag.w.y;
-  if(drag.type==='tap'){const n=nearTrunk(w,ui.floorId,3);ui.tapPrev=n?{id:drag.id,x:n.x,y:n.y,t:n.t.id,d:n.d}:null;requestPlan();return;}
+  if(drag.type==='tap'){const n=nearTrunk(w,ui.floorId,3)||nearTrunk(w,ui.floorId,3,true);ui.tapPrev=n?{id:drag.id,x:n.x,y:n.y,t:n.t.id,d:n.d}:null;requestPlan();return;}
   if(drag.type==='branch'){const a=drag.from;ui.brPrev=a?{x1:a.x,y1:a.y,x2:w.x,y2:w.y,floorId:ui.floorId}:null;requestPlan();return;}
   if(drag.type==='trunk'){const a=trunkSnap(drag.w,ui.floorId,null),b=trunkEnd(a,w,ui.floorId,null);ui.trkPrev={x1:a.x,y1:a.y,x2:b.x,y2:b.y,floorId:ui.floorId};requestPlan();return;}
   if(drag.type==='pan'||drag.type==='place'){ui.tx=drag.tx+dx;ui.ty=drag.ty+dy;requestPlan();return;}
@@ -1880,7 +1883,10 @@ function endPtr(e){
     if(d.type==='pan'){if(d.tapSel){ui.sel=d.tapSel;ui.tab='sel';renderTabs();renderPanel();requestPlan();}else if(ui.sel){ui.sel=null;renderPanel();requestPlan();}}
     else if(d.type==='place')placeAt(d.w);
     else if(d.type==='tap'){ui.sel=d.id;ui.tab='sel';renderTabs();renderPanel();requestPlan();}
-    else if(d.type==='branch'){ui.brPrev=null;toast('Drag from a trunk to a supply register, or the other way, to tap a branch off the trunk.');requestPlan();}
+    else if(d.type==='branch'){ui.brPrev=null;const hit=d.from,a=ui.bstart;
+      if(a&&hit&&hit.kind!==a.kind){ui.bstart=null;renderOverlays();if(a.kind==='trunk')connectBranch(hit.it,a);else connectBranch(a.it,hit);}
+      else if(hit){ui.bstart=hit;renderOverlays();requestPlan();toast(hit.kind==='trunk'?'Now tap the supply register it feeds. Use the level buttons if it’s on another floor.':'Now tap the trunk it comes off. Use the level buttons if it’s on another floor.');}
+      else{if(a){ui.bstart=null;renderOverlays();toast('Branch cancelled');}else toast('Drag from a trunk to a supply register, or tap one and then the other. They can be on different floors.');requestPlan();}}
     else if(d.type==='trunk'){ui.trkPrev=null;toast('Drag along where the trunk runs. Start at the air handler, or on another trunk to branch off it.');requestPlan();}
     else if(d.type==='draw'){const x=snap(d.w.x-6),y=snap(d.w.y-6);createRoom(x,y,12,12);}
     else if(d.type==='move'){renderPanel();}
@@ -1888,7 +1894,7 @@ function endPtr(e){
   if(d.type==='tap'){const p=ui.tapPrev;ui.tapPrev=null;const it=itemById(d.id);if(p&&it)change(()=>{it.feed=p.t;it.tap={t:p.t,d:Math.round(p.d*10)/10};ui.sel=it.id;ui.tab='sel';});else{toast('Drop the tap on a trunk');requestPlan();}return;}
   if(d.type==='branch'){ui.brPrev=null;const a=d.from,w2=toWorld(e.clientX,e.clientY);
     if(a&&a.kind==='trunk'){const g=nearSupply(w2,ui.floorId,1.6);if(g){connectBranch(g.it,a);return;}}
-    else if(a&&a.kind==='reg'){const n=nearTrunk(w2,ui.floorId,2);if(n){connectBranch(a.it,n);return;}}
+    else if(a&&a.kind==='reg'){const n=nearTrunk(w2,ui.floorId,2)||nearTrunk(w2,ui.floorId,2,true);if(n){connectBranch(a.it,n);return;}}
     toast(a?(a.kind==='trunk'?'Let go on a supply register to connect it':'Let go on a trunk to tap the branch off it'):'Start on a trunk or a supply register');requestPlan();return;}
   if(d.type==='trunk'){const p=ui.trkPrev;ui.trkPrev=null;if(p&&trunkLen(p)>=1)createTrunk(p);else{toast('Drag a bit farther: a trunk piece needs to be at least 1 ft long');requestPlan();}return;}
   if(d.type==='draw'){const r=drawRect;drawRect=null;if(r&&r.w>=2&&r.d>=2)createRoom(r.x,r.y,r.w,r.d);else{toast('Rooms need to be at least 2 ft on a side');requestPlan();}return;}
@@ -2367,7 +2373,7 @@ function openHouse(id){const h=houses[id];if(!h)return;H=h;undoS=[];redoS=[];upd
 /* ================= chrome ================= */
 const TOOLS=[['select','Select','<path d="M5 3l14 8-6.5 1.8L9 19z"/>'],['room','Room','<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 10h6v10"/>'],['supply','Supply','<rect x="4" y="7" width="16" height="10" rx="1.5"/><path d="M8.5 10v4M12 10v4M15.5 10v4"/>'],['return','Return','<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 9.5h16M4 14.5h16"/>'],['mini','Mini-split','<rect x="3" y="5" width="18" height="8" rx="2"/><path d="M6 10h12M8 16.5l-1 3M12 16.5v3M16 16.5l1 3"/>'],['xfer','Transfer duct','<rect x="3" y="14" width="6" height="6" rx="1"/><rect x="15" y="4" width="6" height="6" rx="1"/><path d="M9 17h3a3 3 0 0 0 3-3v-4"/>'],['door','Door','<path d="M3 20h18M6 20V5M6 5a15 15 0 0 1 15 15"/>'],['window','Window','<path d="M3 9h18v6H3zM3 12h18"/>'],['stair','Stair','<path d="M4 20h4v-4h4v-4h4V8h4"/>'],['tstat','Thermostat','<circle cx="12" cy="12" r="8"/><path d="M12 12V7.5"/>'],['ahu','Air handler','<rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="12" cy="12" r="4"/>'],['trunk','Trunk','<rect x="2" y="7" width="20" height="5" rx="1"/><path d="M7 12v8M17 12v8"/>'],['branch','Branch','<path d="M2 6h20"/><circle cx="8" cy="6" r="1.8"/><path d="M8 8v3c0 3 2 5 5 5h4"/><rect x="17" y="13.5" width="5" height="5" rx=".8"/>']];
 function renderTools(){$('#tools').innerHTML=TOOLS.map(([id,l,p])=>`<button data-tool="${id}" aria-pressed="${ui.tool===id}" title="${l}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>${l}</button>`).join('');}
-function setTool(t){ui.tool=t;if(t!=='xfer'&&ui.xstart){ui.xstart=null;}renderTools();renderOverlays();requestPlan();}
+function setTool(t){ui.tool=t;if(t!=='xfer'&&ui.xstart){ui.xstart=null;}if(t!=='branch')ui.bstart=null;renderTools();renderOverlays();requestPlan();}
 $('#tools').addEventListener('click',e=>{const b=e.target.closest('[data-tool]');if(b)setTool(b.dataset.tool);});
 function renderFloors(){const fs=floorsSorted();$('#floors').innerHTML=fs.map(f=>`<button data-floor="${f.id}" aria-pressed="${f.id===ui.floorId}">${esc(f.name)}</button>`).join('')+`<button data-floor="+" aria-label="Add a floor above" title="Add a floor above">+</button>`;}
 $('#floors').addEventListener('click',e=>{const b=e.target.closest('[data-floor]');if(!b)return;if(b.dataset.floor==='+'){const top=floorsSorted().filter(f=>f.kind!=='below').pop();change(()=>{const f={id:uid('f'),name:`Floor ${H.floors.filter(x=>x.kind!=='below').length+1}`,level:(top?top.level:0)+1,ducts:top?.ducts==='basement'?'conditioned':(top?.ducts||'attic'),foundation:'slab',kind:'above'};H.floors.push(f);ui.floorId=f.id;ui.sel=null;ui.tab='sel';});toast('Floor added. The floor below shows as dashed outlines to trace over.');return;}
@@ -2483,7 +2489,7 @@ document.addEventListener('keydown',e=>{
     if(k==='c'&&ui.sel){e.preventDefault();copySel();return;}if(k==='x'&&ui.sel){e.preventDefault();cutSel();return;}
     if(k==='v'&&clip){e.preventDefault();pasteAt(hov.in?{x:hov.x,y:hov.y}:null);return;}if(k==='d'&&ui.sel){e.preventDefault();duplicateSel();return;}}
   if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&roomById(ui.sel)&&(e.key==='r'||e.key==='R'||e.key==='m'||e.key==='M')){e.preventDefault();xformRoom(ui.sel,e.key.toLowerCase()==='r'?'rot':'mir');return;}
-  if(e.key==='Escape'){if(ui.tool!=='select')setTool('select');else if(ui.sel){ui.sel=null;renderPanel();requestPlan();}}
+  if(e.key==='Escape'){if(ui.tool==='branch'&&ui.bstart){ui.bstart=null;renderOverlays();requestPlan();toast('Branch cancelled');}else if(ui.tool!=='select')setTool('select');else if(ui.sel){ui.sel=null;renderPanel();requestPlan();}}
   if((e.key==='Delete'||e.key==='Backspace')&&ui.sel){e.preventDefault();delObj(ui.sel);}
   if(e.key.startsWith('Arrow')&&ui.sel){const o=objById(ui.sel);if(!o)return;e.preventDefault();const st=e.shiftKey?1:0.5,dx=e.key==='ArrowLeft'?-st:e.key==='ArrowRight'?st:0,dy=e.key==='ArrowUp'?-st:e.key==='ArrowDown'?st:0;
     change(()=>{if(roomById(o.id)){for(const q of zoneParts(o)){q.x+=dx;q.y+=dy;}}else if(o.rx!=null&&o.roomId){const r=roomById(o.roomId);o.rx=clamp(o.rx+dx,0.3,r.w-0.3);o.ry=clamp(o.ry+dy,0.3,r.d-0.3);}else if(o.kind==='door'||o.kind==='window'){const r=roomById(o.roomId);o.off+=(o.side==='n'||o.side==='s')?dx:dy;clampRoomItems(r);}else if(o.x!=null){o.x+=dx;o.y+=dy;}});}
