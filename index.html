@@ -564,7 +564,7 @@ function normalize(h){
   const fids=new Set(h.floors.map(f=>f.id));
   for(const f of h.floors)f.on=typeof f.on==='string'&&f.on!==f.id&&fids.has(f.on)?f.on:'';
   h.rooms=h.rooms.filter(r=>r&&fids.has(r.floorId)).map(r=>({id:String(r.id||uid('r')),floorId:r.floorId,name:String(r.name||'Room').slice(0,40),type:TYPES[r.type]?r.type:'bedroom',
-    x:+r.x||0,y:+r.y||0,w:Math.max(1,+r.w||10),d:Math.max(1,+r.d||10),h:clamp(+r.h||8,6,30),vault:!!r.vault,people:clamp(+r.people||0,0,30),gain:clamp(+r.gain||0,0,20000),...(typeof r.join==='string'&&r.join?{join:r.join}:{}),...normIns(r.ins)}));
+    x:+r.x||0,y:+r.y||0,w:Math.max(1,+r.w||10),d:Math.max(1,+r.d||10),h:clamp(+r.h||8,6,30),vault:!!r.vault,...(r.rare?{rare:true}:{}),people:clamp(+r.people||0,0,30),gain:clamp(+r.gain||0,0,20000),...(typeof r.join==='string'&&r.join?{join:r.join}:{}),...normIns(r.ins)}));
   fixJoins(h);
   const rids=new Set(h.rooms.map(r=>r.id));
   h.items=h.items.filter(it=>it&&typeof it==='object'&&['supply','return','door','window','tstat','ahu','stair','mini','xfer','mts','trunk'].includes(it.kind)).filter(it=>{
@@ -1314,7 +1314,7 @@ function findIssues(m){
   }
   // airflow balance, merged across seasons
   const skipT=['hall','closet','stairs'];
-  for(const Z of cz){const r=Z.r;if(!central||skipT.includes(r.type)||zStat(m.cool,Z).heads.length)continue;
+  for(const Z of cz){const r=Z.r;if(!central||skipT.includes(r.type)||r.rare||zStat(m.cool,Z).heads.length)continue;
     const st2={};for(const mode of ['cool','heat']){const z=zStat(m[mode],Z),need=z.need,got=z.got;st2[mode]={need,got,ratio:need>0?got/need:9,regs:z.regs};}
     const mxNeed=Math.max(st2.cool.need,st2.heat.need);if(mxNeed<40)continue;
     if(!st2.cool.regs.length){add({sev:2,s:'both',t:`${r.name} has no supply`,b:`It needs about ${Math.round(st2.cool.need)} cfm in summer and ${Math.round(st2.heat.need)} in winter. Without a supply it depends on air drifting in from next door.`,a:[{l:'Add a supply',fn:'addSup',id:Z.big.id}]});continue;}
@@ -1366,14 +1366,16 @@ function findIssues(m){
   for(const mode of ['cool','heat']){
     const d=m[mode],AF=d.AF,S=d.sim,set=S.set;
     let worstAll=0;const hot=[];
-    for(const Z of cz){const r=Z.r;if(r.type==='closet')continue;const a=S.temps[S.ix.get(Z.parts[0].id)],zs=zoneSet(d,Z);let worst=0,wk=0;for(let k=0;k<a.length;k++){const dv=mode==='cool'?a[k]-zs:zs-a[k];if(dv>worst){worst=dv;wk=k;}}
+    for(const Z of cz){const r=Z.r;if(r.type==='closet')continue;const a=S.temps[S.ix.get(Z.parts[0].id)],zs=zoneSet(d,Z);
+      if(r.rare){if(mode==='heat'){let mn=99,mk=0;for(let k=0;k<a.length;k++)if(a[k]<mn){mn=a[k];mk=k;}if(mn<50)add({sev:mn<45?3:2,s:'heat',t:`${r.name} drops to ${Math.round(mn)}°F around ${hourLabel(mk)}`,b:`It’s marked rarely used, so it can sit cool, but below about 50°F windows and outside walls start collecting condensation, and any pipes in its outside walls can freeze. Open its damper a little or leave its door ajar.`,a:[{l:'Show me',sel:r.id}]});}continue;}
+      let worst=0,wk=0;for(let k=0;k<a.length;k++){const dv=mode==='cool'?a[k]-zs:zs-a[k];if(dv>worst){worst=dv;wk=k;}}
       worstAll=Math.max(worstAll,worst);if(worst>3)hot.push({r,Z,worst,wk,zs});}
     hot.sort((a,b)=>b.worst-a.worst);
     for(const h of hot.slice(0,3))add({sev:h.worst>5?3:2,s:mode,t:`${h.r.name} ${mode==='cool'?'climbs to':'drops to'} ${Math.round(mode==='cool'?h.zs+h.worst:h.zs-h.worst)}°F around ${hourLabel(h.wk)}`,b:`That’s ${h.worst.toFixed(1)}°F off ${h.zs===set?`the ${set}°F setting`:`its head’s ${h.zs}°F setting`} on a design day. ${causes(h.Z,mode,d)}`,a:[{l:'Show me then',sel:h.r.id,k:h.wk,mode}]});
     if(hot.length>3){const rest=hot.slice(3);add({sev:2,s:mode,t:`${rest.length} more room${rest.length>1?'s':''} run${rest.length>1?'':'s'} 3°F or more ${mode==='cool'?'warm':'cold'}`,b:rest.map(h=>`${h.r.name} ${mode==='cool'?'+':'−'}${h.worst.toFixed(1)}°F`).join(', ')+'.',a:[{l:'Compare seasons',tab:'seasons'}]});}
     spreads[mode]=worstAll;
     const ab=floorsSorted().filter(f=>f.kind!=='below'&&cond.some(r=>r.floorId===f.id));
-    if(ab.length>1){const k=mode==='cool'?96:36;const avgF=f=>{const rs=cond.filter(r=>r.floorId===f.id);return sum(rs,r=>S.temps[S.ix.get(r.id)][k]*r.w*r.d)/Math.max(1,sum(rs,r=>r.w*r.d));};
+    if(ab.length>1){const k=mode==='cool'?96:36;const avgF=f=>{const rs=cond.filter(r=>r.floorId===f.id&&!roomById(zid(r))?.rare);return sum(rs,r=>S.temps[S.ix.get(r.id)][k]*r.w*r.d)/Math.max(1,sum(rs,r=>r.w*r.d));};
       const diff=avgF(ab[ab.length-1])-avgF(ab[0]);
       if(Math.abs(diff)>2)add({sev:Math.abs(diff)>4?3:2,s:mode,t:`${ab[ab.length-1].name} runs ${Math.abs(diff).toFixed(1)}°F ${diff>0?'warmer':'cooler'} than ${ab[0].name.toLowerCase()}`,
         b:mode==='cool'?'Heat rises, the roof bakes the top floor, and cool air sinks back down the stairs. Try partly closing downstairs dampers for summer (see the seasonal damper plan), a high return upstairs, running the fan continuously, or zoning the floors.':(diff>0?'Warm air rises up the stairs while cold air leaks in low. Partly close upstairs dampers for winter, put returns low on the lower floor, or zone the floors.':'The lower floor gets more of the heat. Open the upstairs dampers and close some downstairs ones for winter.'),
@@ -1406,7 +1408,7 @@ function dampPlan(mode){
   const d=M[mode],G=M.G,sup=H.items.filter(i=>i.kind==='supply'&&isCond(roomById(i.roomId)));
   const dm={};sup.forEach(i=>dm[i.id]=100);let AF;
   for(let it=0;it<24;it++){AF=airflow(mode,G,dm);const ratio=new Map();
-    for(const Z of M.czones){let n=0,gs=0;for(const p of Z.parts){n+=d.need.get(p.id)||0;gs+=AF.roomSup.get(p.id)||0;}if(AF.regs.some(g=>Z.parts.includes(g.r)))ratio.set(Z.id,n>8?gs/n:9);}
+    for(const Z of M.czones){let n=0,gs=0;for(const p of Z.parts){n+=(d.need.get(p.id)||0)*(Z.r.rare?0.35:1);gs+=AF.roomSup.get(p.id)||0;}if(AF.regs.some(g=>Z.parts.includes(g.r)))ratio.set(Z.id,n>8?gs/n:9);}
     const vals=[...ratio.values()].filter(v=>v<9);if(!vals.length)break;const rmin=Math.min(...vals);
     for(const g of AF.regs){const rr=ratio.get(zid(g.r));if(rr==null)continue;let f=damperF(dm[g.it.id]);f*=Math.pow(rmin/rr,0.55);dm[g.it.id]=invDamper(clamp(f,0.12,1));}
     const mx=Math.max(...Object.values(dm));if(mx<100){const s=damperF(100)/damperF(mx);for(const id in dm)dm[id]=invDamper(clamp(damperF(dm[id])*s,0.12,1));}}
@@ -2091,7 +2093,7 @@ function pRoom(r){
   h+=`<div class="stack-f" style="margin-top:14px">${fld('Name',inp('room',r.id,'name',r.name,'str'))}${fld('Room type',sel('room',r.id,'type',TYPES,r.type))}${H.floors.length>1?fld('Floor',sel('room',r.id,'floorId',Object.fromEntries(floorsSorted().map(f=>[f.id,f.name])),r.floorId)):''}
    ${multi?'<p class="small" style="margin:4px 0 -4px">This section</p>':''}<div class="g4">${fld('Width',inp('room',r.id,'w',ft(r.w).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Depth',inp('room',r.id,'d',ft(r.d).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Left (x)',inp('room',r.id,'x',+r.x.toFixed(2),'num','step="0.5"'))}${fld('Top (y)',inp('room',r.id,'y',+r.y.toFixed(2),'num','step="0.5"'))}</div>
    <div class="g2">${fld('Ceiling height',inp('room',r.id,'h',ft(r.h).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}<label class="chk"><input type="checkbox" data-o="room" data-id="${r.id}" data-f="vault" data-t="bool" ${r.vault?'checked':''}>Vaulted ceiling</label></div>
-   ${cond?`<div class="g2">${fld('People usually here',inp('room',main.id,'people',main.people,'int','min="0" max="30"'))}${fld('Appliances & lights, Btu/h',inp('room',main.id,'gain',main.gain,'int','min="0" step="100"'))}</div>`:''}</div>
+   ${cond?`<label class="chk" style="margin:2px 0 8px"><input type="checkbox" data-o="room" data-id="${main.id}" data-f="rare" data-t="bool" ${main.rare?'checked':''}>Rarely used (guest room, storage)</label>${main.rare?'<p class="small" style="margin:-4px 0 8px">The planner won’t flag it for running cool or short on air unless it drops below about 50°F in winter, and the damper plan gives it a small share.</p>':''}<div class="g2">${fld('People usually here',inp('room',main.id,'people',main.people,'int','min="0" max="30"'))}${fld('Appliances & lights, Btu/h',inp('room',main.id,'gain',main.gain,'int','min="0" step="100"'))}</div>`:''}</div>
    <p class="note">Sizes take feet or feet and inches, like 12 or 12'6".</p>`;
   h+=pShape(r,parts);
   if(cond&&M){h+=`<h3>Where the ${mode==='cool'?'heat comes from on a summer peak':'heat goes on a winter design night'}</h3>${partsBars(c?{parts:c.parts}:null,mode)}`;
@@ -2225,7 +2227,7 @@ function pRooms(){
   return `<h2>Rooms</h2><p class="sub">${mode==='cool'?'Summer':'Winter'} design day.${many?' Grouped by level, lowest first.':''} Tap a row to find it on the plan.</p>
   <div class="stats"><div class="stat"><b>${num(mode==='cool'?eq.coolNeed:eq.heatNeed)}</b><span>Btu/h the house needs${mode==='cool'?` (${(eq.coolNeed/12000).toFixed(1)} tons)`:''}</span></div><div class="stat"><b>${num(mode==='cool'?eq.coolCap:eq.heatCap)}</b><span>Btu/h your ${eq.heads?'equipment':mode==='cool'?'AC':'heat'} makes</span></div>${eq.central?`<div class="stat"><b>${num(md.AF.blower)}</b><span>cfm the blower moves</span></div>`:`<div class="stat"><b>${eq.heads}</b><span>mini-split head${eq.heads===1?'':'s'}</span></div>`}</div>
   <div class="tbl"><table class="stack"><thead><tr><th>Room</th><th>Load, Btu/h</th><th>Needs</th><th>Gets</th><th>At ${hourLabel(ui.k)}</th></tr></thead><tbody>
-  ${rows.map(({r,c,ratio,on},i)=>`${many&&(i===0||rows[i-1].r.floorId!==r.floorId)?`<tr class="lv"><th colspan="5">${esc(floorOf(r.floorId)?.name)}</th></tr>`:''}<tr data-sel="${r.id}" class="${on?'on':''}"><td>${esc(r.name)}</td><td>${num(c.load)}</td><td>${Math.round(c.need)} cfm</td>${c.heads.length?(()=>{const cv=c.hcap/Math.max(1,c.load);return `<td class="${cv<0.9?'lo':cv>2?'hi':''}">Mini-split · ${pct(cv)}</td>`;})():!eq.central?'<td class="lo">No head</td>':`<td class="${ratio!=null&&ratio<0.88?'lo':ratio!=null&&ratio>1.45?'hi':''}">${Math.round(c.got)} cfm${ratio!=null?` · ${pct(ratio)}`:''}</td>`}<td>${c.T.toFixed(1)}°F</td></tr>`).join('')}</tbody></table></div>
+  ${rows.map(({r,c,ratio,on},i)=>`${many&&(i===0||rows[i-1].r.floorId!==r.floorId)?`<tr class="lv"><th colspan="5">${esc(floorOf(r.floorId)?.name)}</th></tr>`:''}<tr data-sel="${r.id}" class="${on?'on':''}"><td>${esc(r.name)}${r.rare?'<span class="small"> · rarely used</span>':''}</td><td>${num(c.load)}</td><td>${Math.round(c.need)} cfm</td>${c.heads.length?(()=>{const cv=c.hcap/Math.max(1,c.load);return `<td class="${cv<0.9?'lo':cv>2?'hi':''}">Mini-split · ${pct(cv)}</td>`;})():!eq.central?'<td class="lo">No head</td>':`<td class="${ratio!=null&&ratio<0.88?'lo':ratio!=null&&ratio>1.45?'hi':''}">${Math.round(c.got)} cfm${ratio!=null?` · ${pct(ratio)}`:''}</td>`}<td>${c.T.toFixed(1)}°F</td></tr>`).join('')}</tbody></table></div>
   <div class="btns"><button class="btn pri" data-act="autosize">Size every duct to its room</button></div>
   <p class="note">Sizing picks the duct size each register needs for the larger of its summer and winter airflow, and adds a supply to rooms that have none. You can undo it.</p>`;
 }
@@ -2620,5 +2622,6 @@ const hot=window.claude?.hot;
 if(hot&&typeof hot.ready==='function')hot.ready(start);else start(hot?.data??{});
 }
 </script>
-</body>
-</html>
+
+
+</body></html>
