@@ -1019,13 +1019,17 @@ function simulate(mode,cond,env,co,W,AF,G){
   const SHR=(MOIST[st.moist]||MOIST.mixed).shr,hp=st.system==='heatpump',central=st.system!=='none';
   const heads=H.items.filter(i=>i.kind==='mini'&&ix.has(i.roomId)).map(it=>{const i=ix.get(it.roomId);const ts=it.sense==='wall'?mtsOf(it):null;return {it,i,si:ts&&ix.has(ts.roomId)?ix.get(ts.roomId):i,sp:headSet(it,mode),bias:headBias(it,mode),G:20*C[i],I:0,acc:new Float32Array(K),cap:new Float32Array(K)};});
   const fans=H.items.filter(i=>i.kind==='xfer'&&i.fan>0&&ix.has(i.a.roomId)&&ix.has(i.b.roomId)&&zid(roomById(i.a.roomId))!==zid(roomById(i.b.roomId))).map(it=>({it,a:ix.get(it.a.roomId),b:ix.get(it.b.roomId),Q:fanFlow(it,G).Q,on:new Float32Array(K)}));
+  const fanGo=new Map(fans.map(f=>[f.it.id,f]));
   const tst=H.items.find(i=>i.kind==='tstat'),ti=tst&&ix.has(tst.roomId)?ix.get(tst.roomId):-1;
   const grp=[];{const gm=new Map();cond.forEach((r,i)=>{const z=zid(r);if(!gm.has(z))gm.set(z,[]);gm.get(z).push(i);});for(const g of gm.values())if(g.length>1)grp.push(g);}
   // rooms with a head: where their heat goes (out through the shell, to each neighboring room)
-  const zOf=cond.map(r=>zid(r)),trk=new Map();for(const h of heads){const z=zOf[h.i];if(!trk.has(z))trk.set(z,{env:new Float32Array(K),gain:new Float32Array(K),sup:new Float32Array(K),nb:new Map()});}
+  const zOf=cond.map(r=>zid(r)),trk=new Map();for(const h of heads){const z=zOf[h.i];if(!trk.has(z))trk.set(z,{env:new Float32Array(K),gain:new Float32Array(K),sup:new Float32Array(K),nb:new Map(),xd:new Map()});}
   const tOf=cond.map((r,i)=>trk.get(zOf[i])||null),anyT=trk.size>0;
   const nbAdd=(t,z,k,v)=>{let a=t.nb.get(z);if(!a)t.nb.set(z,a=new Float32Array(K));a[k]+=v;};
   const tr=(i,j,q,k)=>{const zi=zOf[i],zj=zOf[j];if(zi===zj)return;if(tOf[i])nbAdd(tOf[i],zj,k,q/10);if(tOf[j])nbAdd(tOf[j],zi,k,-q/10);};
+  // transfer ducts: heat moved from end a to end b, and the air through them, tracked per duct
+  const xh=new Map(),xc=new Map(),xget=(m0,id)=>{let a=m0.get(id);if(!a)m0.set(id,a=new Float32Array(K));return a;};
+  const trX=(i,j,q,k,id)=>{if(zOf[i]===zOf[j])return;if(tOf[i])xget(tOf[i].xd,id)[k]+=q/10;if(tOf[j])xget(tOf[j].xd,id)[k]-=q/10;};
   const temps=cond.map(()=>new Float32Array(K)),run=new Float32Array(K),aux=new Float32Array(K),tsup=new Float32Array(K),tsN=new Float32Array(K);
   let on=false,since=99,cycles=0;const dt=1/60;
   for(let day=0;day<3;day++)for(let m=0;m<1440;m++){
@@ -1045,10 +1049,12 @@ function simulate(mode,cond,env,co,W,AF,G){
       if(extraInf>0)for(let i=0;i<N;i++){const v=1.08*extraInf*vol[i]/volT*(Tout-T[i]);dQ[i]+=v;if(rec&&tOf[i])tOf[i].env[k]-=v/10;}
       if(rec&&on){tsup[k]+=Ts;tsN[k]++;}
     }
-    for(const e of mixE){const d=T[e.a]-T[e.b];let E;if(e.kind==='stair')E=d>0?40+220*Math.sqrt(d):30;else if(e.kind==='xfer'){const up=e.dz>=0?d:-d;E=Math.abs(e.dz)<1?6*e.A*Math.sqrt(Math.abs(d)+0.1):up>0?14*e.A*Math.sqrt(Math.max(3,Math.abs(e.dz))*up):1;if(rec)xq.get(e.id)[k]+=E/10;}else E=Math.min(900,130*(e.w/3)*Math.sqrt(Math.abs(d)+0.05));const q=1.08*E*d;dQ[e.a]-=q;dQ[e.b]+=q;if(rec&&anyT)tr(e.a,e.b,q,k);}
+    for(const f of fans)f.go=f.it.run==='always'||(cool?T[f.a]<T[f.b]-0.3&&T[f.b]>set-0.5:T[f.a]>T[f.b]+0.3&&T[f.b]<set+0.5);
+    for(const e of mixE){if(e.kind==='xfer'&&fanGo.get(e.id)?.go)continue;const d=T[e.a]-T[e.b];let E;if(e.kind==='stair')E=d>0?40+220*Math.sqrt(d):30;else if(e.kind==='xfer'){const up=e.dz>=0?d:-d;E=Math.abs(e.dz)<1?6*e.A*Math.sqrt(Math.abs(d)+0.1):up>0?14*e.A*Math.sqrt(Math.max(3,Math.abs(e.dz))*up):1;if(rec)xq.get(e.id)[k]+=E/10;}else E=Math.min(900,130*(e.w/3)*Math.sqrt(Math.abs(d)+0.05));const q=1.08*E*d;dQ[e.a]-=q;dQ[e.b]+=q;
+      if(rec){if(e.kind==='xfer'){xget(xh,e.id)[k]+=q/10;xget(xc,e.id)[k]+=E/10;if(anyT)trX(e.a,e.b,q,k,e.id);}else if(anyT)tr(e.a,e.b,q,k);}}
     for(const e of condE){const q=e.ua*(T[e.a]-T[e.b]);dQ[e.a]-=q;dQ[e.b]+=q;if(rec&&anyT)tr(e.a,e.b,q,k);}
     for(const h of heads){const cap=miniOut(h.it,mode,Tout),rd=T[h.si]+h.bias,err=cool?rd-h.sp:h.sp-rd;h.I=clamp(h.I+h.G*err*dt/0.25,0,cap);const q=clamp(h.G*err+h.I,0,cap);dQ[h.i]+=cool?-q:q;if(rec){h.acc[k]+=q/10;h.cap[k]+=cap/10;}}
-    for(const f of fans){const go=f.it.run==='always'||(cool?T[f.a]<T[f.b]-0.3&&T[f.b]>set-0.5:T[f.a]>T[f.b]+0.3&&T[f.b]<set+0.5);if(!go)continue;const q=1.08*f.Q*(T[f.a]-T[f.b]);dQ[f.b]+=q;dQ[f.a]-=q;if(rec){f.on[k]+=0.1;if(anyT)tr(f.a,f.b,q,k);}}
+    for(const f of fans){if(!f.go)continue;const q=1.08*f.Q*(T[f.a]-T[f.b]);dQ[f.b]+=q;dQ[f.a]-=q;if(rec){f.on[k]+=0.1;xget(xh,f.it.id)[k]+=q/10;xget(xc,f.it.id)[k]+=f.Q/10;if(anyT)trX(f.a,f.b,q,k,f.it.id);}}
     for(let i=0;i<N;i++){const c=co[cond[i].id];if(rec&&tOf[i]){tOf[i].env[k]+=(B[i]*T[i]-c.A0[k])/10;tOf[i].gain[k]+=c.intS[k]/10;}dQ[i]+=c.A0[k]+c.intS[k]-B[i]*T[i];T[i]+=dQ[i]*dt/C[i];}
     for(const g of grp){let a=0,c=0;for(const i of g){a+=T[i]*C[i];c+=C[i];}const t=a/c;for(const i of g)T[i]=t;}
     if(rec){if(on)run[k]+=0.1;if(auxOn)aux[k]+=0.1;if(m%10===9)for(let i=0;i<N;i++)temps[i][k]=T[i];}
@@ -1056,7 +1062,7 @@ function simulate(mode,cond,env,co,W,AF,G){
   for(let k=0;k<K;k++)tsup[k]=tsN[k]?tsup[k]/tsN[k]:NaN;
   for(const a of temps)for(let pass=0;pass<2;pass++){const b=Float32Array.from(a);for(let k=0;k<K;k++)a[k]=0.25*b[(k+K-1)%K]+0.5*b[k]+0.25*b[(k+1)%K];}
   const mfrac=new Float32Array(K);if(heads.length)for(let k=0;k<K;k++){let a=0,b=0;for(const h of heads){a+=h.acc[k];b+=h.cap[k];}mfrac[k]=b>0?a/b:0;}
-  return {temps,run,aux,tsup,cycles,ix,set,ti,mfrac,mini:new Map(heads.map(h=>[h.it.id,{q:h.acc,cap:h.cap}])),fan:new Map(fans.map(f=>[f.it.id,{on:f.on,Q:f.Q}])),xq,flows:trk,reg:new Map(regs.map(g=>[g.id,{avg:g.acc,on:g.onq,loss:g.loss}])),onMin};
+  return {temps,run,aux,tsup,cycles,ix,set,ti,mfrac,mini:new Map(heads.map(h=>[h.it.id,{q:h.acc,cap:h.cap}])),fan:new Map(fans.map(f=>[f.it.id,{on:f.on,Q:f.Q}])),xq,xh,xc,flows:trk,reg:new Map(regs.map(g=>[g.id,{avg:g.acc,on:g.onq,loss:g.loss}])),onMin};
 }
 function ductLoss(mode,W,AF){
   const st=H.settings,cool=mode==='cool',k=cool?96:36,set=cool?st.summerIn:st.winterIn,blower=AF.blower;
@@ -1097,11 +1103,15 @@ function compute(){
     // a mini-split head covers part of its room's load, so the ducts only need to bring the rest
     const hcap=new Map(),T0=mode==='cool'?H.settings.summerOut:H.settings.winterOut;
     for(const it of H.items){if(it.kind!=='mini')continue;const r=roomById(it.roomId);if(!r||!isCond(r))continue;const z=zid(r);hcap.set(z,(hcap.get(z)||0)+miniOut(it,mode,T0));}
-    const eff=new Map();for(const Z of zones){if(!Z.cond)continue;const zl=sum(Z.parts,p=>loads[p.id].total),left=Math.max(0,zl-(hcap.get(Z.id)||0));for(const p of Z.parts)eff.set(p.id,zl>0?left*loads[p.id].total/zl:0);}
+    const sim=simulate(mode,cond,env,co,W,AF,G);
+    // heat a zone gives away (or takes in) through transfer ducts at its design hour: whatever heats or cools it has to cover that too
+    const xout=new Map(),sg=mode==='cool'?-1:1;
+    for(const it of H.items){if(it.kind!=='xfer')continue;const a=sim.xh?.get(it.id),ra=roomById(it.a.roomId),rb=roomById(it.b.roomId);if(!a||!ra||!rb)continue;
+      xout.set(zid(ra),(xout.get(zid(ra))||0)+a[loads[ra.id]?.k??36]);xout.set(zid(rb),(xout.get(zid(rb))||0)-a[loads[rb.id]?.k??36]);}
+    const eff=new Map();for(const Z of zones){if(!Z.cond)continue;const zl0=sum(Z.parts,p=>loads[p.id].total),zl=Math.max(0,zl0+sg*(xout.get(Z.id)||0)),left=Math.max(0,zl-(hcap.get(Z.id)||0));for(const p of Z.parts)eff.set(p.id,zl0>0?left*loads[p.id].total/zl0:left/Z.parts.length);}
     const tot=sum(cond,r=>loads[r.id].total),etot=sum(cond,r=>eff.get(r.id)||0),del=sum(AF.regs,g=>g.del),need=new Map();
     for(const r of cond)need.set(r.id,etot>0?(eff.get(r.id)||0)/etot*del:0);
-    const sim=simulate(mode,cond,env,co,W,AF,G);
-    out[mode]={W,co,loads,AF,need,hcap,sim,dl:ductLoss(mode,W,AF),tot,block:mode==='cool'?Math.max(0,block):tot,blockK};
+    out[mode]={mode,W,co,loads,AF,need,hcap,xout,sim,dl:ductLoss(mode,W,AF),tot,block:mode==='cool'?Math.max(0,block):tot,blockK};
   }
   out.eq=equipment(out);M=out;
   out.issues=findIssues(out);
@@ -1109,7 +1119,7 @@ function compute(){
 }
 function zStat(md,Z){let need=0,got=0,load=0,P=0;const parts={};
   for(const p of Z.parts){need+=md.need.get(p.id)||0;got+=md.AF.roomSup.get(p.id)||0;P=Math.max(P,md.AF.P.get(p.id)||0);const L=md.loads[p.id];if(L){load+=L.total;for(const k in L.parts)parts[k]=(parts[k]||0)+L.parts[k];}}
-  const si=md.sim.ix.get(Z.parts[0].id);return {need,got,load,parts,P,a:md.sim.temps[si],regs:md.AF.regs.filter(g=>Z.parts.includes(g.r)),hcap:md.hcap?.get(Z.id)||0,heads:H.items.filter(i=>i.kind==='mini'&&Z.parts.some(p=>p.id===i.roomId))};}
+  const si=md.sim.ix.get(Z.parts[0].id),xo=md.xout?.get(Z.id)||0,tload=Math.max(0,load+(md.mode==='cool'?-xo:xo));return {need,got,load,xout:xo,tload,parts,P,a:md.sim.temps[si],regs:md.AF.regs.filter(g=>Z.parts.includes(g.r)),hcap:md.hcap?.get(Z.id)||0,heads:H.items.filter(i=>i.kind==='mini'&&Z.parts.some(p=>p.id===i.roomId))};}
 // heat through one wall of a room section on the design day, Btu/h
 function sideFlow(E,s,mode){const sd=E?.side?.[s];if(!sd)return 0;const st=H.settings;
   if(mode==='heat'){const set=st.winterIn,to=st.winterOut,gar=to+0.35*(68-to);return sd.ext*sd.U*(set-to)+sd.gar*sd.U*(set-gar)+sd.bg*sd.Ubg*(set-52);}
@@ -1118,6 +1128,7 @@ const SIDEPOS={n:'top',e:'right',s:'bottom',w:'left'};
 // heat leaving (winter) or entering (summer) a mini-split room at hour k, by path
 function headPaths(md,Z,k){const F=md.sim.flows?.get(Z.id);if(!F)return null;const sg=md.sim.set===H.settings.summerIn&&md===M.cool?-1:1;
   const rows=[{l:sg>0?'Out through walls, windows and leaks':'In through walls, windows and leaks',v:sg*F.env[k],own:true}];
+  for(const [id,a] of (F.xd||[])){const it=itemById(id);if(!it)continue;const mine=Z.parts.some(p=>p.id===it.a.roomId),o=roomById(mine?it.b.roomId:it.a.roomId);if(!o)continue;const v=sg*a[k];if(v<=0)continue;rows.push({l:`${sg>0?'To':'From'} ${o.name} through the transfer duct${it.fan?' fan':''}`,v});}
   for(const [z,a] of F.nb){const o=roomById(z);if(!o)continue;const v=sg*a[k];if(v<=0)continue;const up=(M.G.Z[o.floorId]??0)>(M.G.Z[Z.r.floorId]??0),lvl=o.floorId===Z.r.floorId?'':up?' (upstairs)':' (downstairs)';rows.push({l:`${sg>0?'To':'From'} ${o.name}${lvl}`,v});}
   if(sg<0)rows.push({l:'People, lights and appliances',v:F.gain[k],own:true});
   const out=rows.filter(x=>x.v>30).sort((a,b)=>b.v-a.v);const help=sg>0?F.gain[k]+Math.max(0,F.sup[k]):Math.max(0,-F.sup[k]);
@@ -1220,7 +1231,7 @@ function causes(Z,mode,d){
   const need=z.need,got=z.got,ratio=need>0?got/need:1;
   let s=top.length?`Biggest ${mode==='cool'?'heat sources':'heat losses'}: ${top.map(([k,v])=>`${nm[k]} (${pct(v/tot)})`).join(' and ')}. `:'';
   if(ratio<0.9)s+=`It also gets only ${pct(ratio)} of the air it needs. `;
-  if(z.heads.length&&z.hcap<z.load*0.95)s+=`Its mini-split makes only ${pct(z.hcap/Math.max(1,z.load))} of what it needs. `;
+  if(z.heads.length&&z.hcap<z.tload*0.95)s+=`Its mini-split makes only ${pct(z.hcap/Math.max(1,z.tload))} of what it needs. `;
   else if(!z.heads.length&&z.got<5){const ids=new Set(Z.parts.map(p=>p.id)),xf=H.items.some(i=>i.kind==='xfer'&&(ids.has(i.a.roomId)||ids.has(i.b.roomId)));
     s+=`It has no ${H.settings.system==='none'?'mini-split head':'supply or mini-split'}, so it depends on air ${xf?'from its transfer duct and ':''}drifting in through doors. `;
     if(H.items.some(i=>i.kind==='door'&&i.type==='door'&&i.closed&&(ids.has(i.roomId)||ids.has(M?.G?.other[i.id]?.id))))s+='Its door is usually closed, which cuts it off. ';}
@@ -1316,7 +1327,7 @@ function findIssues(m){
   // mini-split heads against their rooms
   const T0=md=>md==='cool'?st.summerOut:st.winterOut;
   for(const Z of cz){const zc=zStat(m.cool,Z),zh=zStat(m.heat,Z),hs=zc.heads;if(!hs.length||zc.got+zh.got>20)continue;
-    const r=Z.r,L={cool:zc.load,heat:zh.load},C={cool:zc.hcap,heat:zh.hcap},big=hs.slice().sort((a,b)=>b.cap-a.cap)[0];
+    const r=Z.r,L={cool:zc.tload,heat:zh.tload},C={cool:zc.hcap,heat:zh.hcap},big=hs.slice().sort((a,b)=>b.cap-a.cap)[0];
     const withCap=(c,cold)=>md=>C[md]-miniOut(big,md,T0(md))+miniOut({...big,cap:c,cold:cold||big.cold},md,T0(md));
     const short=['cool','heat'].filter(md=>L[md]>400&&C[md]<0.9*L[md]);
     const peak=md=>{const S=m[md].sim;let mx=0;for(const h of hs){const x=S.mini.get(h.id);if(!x)continue;for(let k=0;k<x.q.length;k++)if(x.cap[k]>0)mx=Math.max(mx,x.q[k]/x.cap[k]);}return mx;};
@@ -1327,13 +1338,13 @@ function findIssues(m){
         b:`At ${hourLabel(wk)} it makes all it can, ${num(p.q)} Btu/h, yet the room ${md==='heat'?'drops':'climbs'} to ${(md==='heat'?zs-wd:zs+wd).toFixed(1)}°F. The room itself only ${md==='heat'?'loses':'gains'} ${num(p.own)} Btu/h.${nbs.length?` The rest ${md==='heat'?'goes':'comes'} ${nbs.map(x=>x.l.replace(/^(To|From) /,(m0,w)=>w.toLowerCase()+' ')+` (${num(x.v)})`).join(' and ')}, because a head ${md==='heat'?'heats':'cools'} every room it’s open to.`:''} ${md==='heat'?'A head in the rooms it’s feeding, a door at the stairs'+(big.cold==='std'?', or a cold-climate model':', or a bigger head'):'A head in the rooms it’s feeding, closing it off, or a bigger head'} would let it keep up.`,
         a:[{l:'Show me then',sel:big.id,k:wk,mode:md}]});}
     if(short.length){const nc=MINI_CAPS.find(c=>c>big.cap&&short.every(md=>withCap(c)(md)>=L[md])),hy=short.includes('heat')&&big.cold==='std'&&withCap(big.cap,'hyper')('heat')>=L.heat;
-      const lines=short.map(md=>md==='cool'?`On a summer peak it cools about ${num(C.cool)} Btu/h; the room gains ${num(L.cool)}.`:`At ${st.winterOut}°F it heats about ${num(C.heat)} Btu/h; the room loses ${num(L.heat)}.`).join(' ');
+      const lines=short.map(md=>md==='cool'?`On a summer peak it cools about ${num(C.cool)} Btu/h; the room gains ${num(zc.load)}${-zc.xout>50?` and takes in another ${num(-zc.xout)} through its transfer duct`:''}.`:`At ${st.winterOut}°F it heats about ${num(C.heat)} Btu/h; the room loses ${num(zh.load)}${zh.xout>50?` and sends another ${num(zh.xout)} through its transfer duct`:''}.`).join(' ');
       const act=[];if(hy)act.push({l:'Use a cold-climate model',fn:'miniCold',id:big.id});if(nc)act.push({l:`Use a ${num(nc)} Btu/h head`,fn:'miniCap',id:big.id,cap:nc});act.push({l:'Show me',sel:big.id});
       add({sev:Math.min(...short.map(md=>C[md]/Math.max(1,L[md])))<0.75?3:2,s:short.length===2?'both':short[0],t:`The mini-split in ${r.name} is too small${short.length===2?'':short[0]==='cool'?' for summer':' for winter'}`,
         b:`${lines}${hy?' A cold-climate (hyper-heat) model keeps nearly all its heat at low temperatures.':''}${!nc&&!hy?' Even the largest single head falls short; add a second head or cut the room’s load first.':''}`,a:act});}
     else if(L.cool>0&&C.cool>2*L.cool&&C.heat>1.5*L.heat&&peak('cool')<0.5&&peak('heat')<0.5){const nc=MINI_CAPS.slice().reverse().find(c=>c<big.cap&&['cool','heat'].every(md=>withCap(c)(md)>=L[md]));
       add({sev:1,s:'cool',t:C.cool/Math.max(1,L.cool)>5?`The mini-split in ${r.name} is far bigger than the room needs`:`The mini-split in ${r.name} is about ${(C.cool/Math.max(1,L.cool)).toFixed(1)}× what the room needs`,
-        b:`It cools about ${num(C.cool)} Btu/h against a ${num(L.cool)} Btu/h summer load. Even at its lowest speed it will cycle on and off, which leaves the room clammy.${nc?` A ${num(nc)} Btu/h head still covers winter.`:big.cap===6000?' 6,000 Btu/h is the smallest head made. Sharing it with a neighboring room through an open door or a transfer duct puts the extra to use.':''}`,
+        b:`It cools about ${num(C.cool)} Btu/h against a ${num(L.cool)} Btu/h summer load${zc.xout?', counting its transfer duct':''}. Even at its lowest speed it will cycle on and off, which leaves the room clammy.${nc?` A ${num(nc)} Btu/h head still covers winter.`:big.cap===6000?' 6,000 Btu/h is the smallest head made. Sharing it with a neighboring room through an open door or a transfer duct puts the extra to use.':''}`,
         a:nc?[{l:`Use a ${num(nc)} Btu/h head`,fn:'miniCap',id:big.id,cap:nc},{l:'Show me',sel:big.id}]:[{l:'Show me',sel:big.id}]});}
   }
   for(const it of H.items){if(it.kind!=='mini'||it.sense==='wall')continue;const r=roomById(it.roomId),Z=r?m.zmap.get(zid(r)):null;if(!Z||!Z.cond)continue;const b=headBias(it,'heat');if(b<1)continue;
@@ -1541,7 +1552,7 @@ function roomFill(r,md){
   if(ui.view==='temp'){const si=md.sim.ix.get(r.id);if(si==null)return rgb(P.paper);const Zt=zoneOf(r);return tempCol(md.sim.temps[si][ui.k]-(Zt&&Zt.cond?zoneSet(md,Zt):md.sim.set));}
   const Z=zoneOf(r);if(!Z)return rgb(P.paper);const z=zStat(md,Z);
   const dl=H.settings.system==='none'&&z.load>300;
-  if(ui.view==='air'&&z.heads.length){const cv=z.hcap/Math.max(1,z.load),t=cv<1?clamp((cv-1)/0.5,-1,0):clamp((cv-1)/1.5,0,1);return rgb(t<0?mixc(P.paper,P.short,-t*0.75):mixc(P.paper,P.over,t*0.6));}
+  if(ui.view==='air'&&z.heads.length){const cv=z.hcap/Math.max(1,z.tload),t=cv<1?clamp((cv-1)/0.5,-1,0):clamp((cv-1)/1.5,0,1);return rgb(t<0?mixc(P.paper,P.short,-t*0.75):mixc(P.paper,P.over,t*0.6));}
   if(ui.view==='air'){const need=z.need,got=z.got;if(need<15&&got<5)return rgb(dl?mixc(P.paper,P.short,0.3):P.paper);const ratio=need>0?got/need:2;const t=clamp((ratio-1)/0.5,-1,1);return rgb(t<0?mixc(P.paper,P.short,-t*0.75):mixc(P.paper,P.over,t*0.6));}
   const v=z.load/Math.max(1,Z.area);return rgb(mixc(P.paper,P.acc,clamp(v/45,0,1)*0.7));
 }
@@ -1550,7 +1561,7 @@ function roomMetric(r,md){
   if(ui.view==='temp'){const si=md.sim.ix.get(r.id);if(si==null)return {m:'',s:''};return {m:md.sim.temps[si][ui.k].toFixed(1)+'°',s:''};}
   const Z=zoneOf(r);if(!Z)return {m:'',s:''};const z=zStat(md,Z);
   if(ui.view==='ducts')return z.need<15&&z.got<5?{m:'',s:''}:{m:`${Math.round(z.got)} cfm`,s:z.need>=15?`needs ${Math.round(z.need)}`:''};
-  if(ui.view==='air'&&z.heads.length)return {m:pct(z.hcap/Math.max(1,z.load)),s:`${num(z.hcap)} of ${num(z.load)} Btu/h`};
+  if(ui.view==='air'&&z.heads.length)return {m:pct(z.hcap/Math.max(1,z.tload)),s:`${num(z.hcap)} of ${num(z.tload)} Btu/h`};
   if(ui.view==='air'){const need=z.need,got=z.got;if(need<15&&got<5)return H.settings.system==='none'&&z.load>300?{m:'No head',s:'air via doors'}:{m:'No need',s:''};return {m:need>0?pct(got/need):'—',s:`${Math.round(got)} of ${Math.round(need)} cfm`};}
   return {m:num(z.load),s:'Btu/h'};
 }
@@ -1574,7 +1585,7 @@ function drawXfer(it,end,md,s){
   const e=it[end],r=roomById(e.roomId),oe=it[end==='a'?'b':'a'],ro=roomById(oe.roomId);if(!r||!ro)return '';
   const x=r.x+e.rx,y=r.y+e.ry,ox=ro.x+oe.rx,oy=ro.y+oe.ry,sel=itemSel(it.id),fs=clamp(12/s,0.42,1.2),hr=Math.max(0.9,15/s);
   const Zs=M?.G?.Z||{},dz=(Zs[ro.floorId]??0)-(Zs[r.floorId]??0),arrow=ro.floorId===r.floorId?'':dz>0?'↑ ':'↓ ';
-  let flow='';if(md){const f=md.sim.fan?.get(it.id);if(f){let on=0;const h0=Math.floor(ui.k/6)*6;for(let i=h0;i<h0+6;i++)on+=f.on[i];flow=`${Math.round(f.Q*on/6)} cfm`;}else{const q=md.sim.xq?.get(it.id);if(q)flow=`${Math.round(q[ui.k])} cfm`;}}
+  let flow='';if(md&&ui.view==='load'){const q=md.sim.xh?.get(it.id)?.[ui.k]||0;flow=Math.abs(q)<20?'':`${(Math.abs(q)/1000).toFixed(1)}k Btu/h`;}else if(md){const f=md.sim.fan?.get(it.id);if(f){let on=0;const h0=Math.floor(ui.k/6)*6;for(let i=h0;i<h0+6;i++)on+=f.on[i];flow=`${Math.round(f.Q*on/6)} cfm`;}else{const q=md.sim.xq?.get(it.id);if(q)flow=`${Math.round(q[ui.k])} cfm`;}}
   let out=ro.floorId===r.floorId&&end==='a'?`<path d="M${x} ${y}L${ox} ${oy}" class="xl"/>`:'';
   out+=`<g data-id="${it.id}" data-end="${end}" class="it${sel}"><circle cx="${x}" cy="${y}" r="${hr}" class="hit"/><rect x="${x-0.6}" y="${y-0.6}" width="1.2" height="1.2" rx=".15" class="xg"/><circle cx="${x}" cy="${y}" r=".36" class="xg"/>`;
   if(it.fan>0)out+=`<path d="M${x} ${y}l.3 -.18M${x} ${y}l-.3 -.18M${x} ${y}v.34" class="xb"/>`;
@@ -2038,7 +2049,7 @@ function pSel(){
   <h3>How to model your house</h3>
   <ol class="steps"><li>Draw each room with <b>Room</b>, or tap a size above. Set its name, type and ceiling height. For an L-shaped room, select it and add a section.</li><li>Add <b>Doors</b> between rooms and <b>Windows</b> on outside walls. Mark doors you keep closed.</li><li>Place each <b>Supply</b> register and <b>Return</b> grille, then the <b>Thermostat</b> and <b>Air handler</b>. If your ducts come off a main trunk, draw it with <b>Trunk</b>. For ductless rooms, use <b>Mini-split</b>; to share air between rooms or floors, use <b>Transfer duct</b>.</li><li>Set your climate, insulation and equipment in <b>House</b>.</li><li>Switch between <b>Summer</b> and <b>Winter</b>, press play, and check <b>Fixes</b>.</li></ol>`;
 }
-function roomStats(r,mode){const md=M?.[mode],Z=zoneOf(r);if(!md||!Z||!Z.cond)return null;const z=zStat(md,Z),a=z.a;return {need:z.need,got:z.got,load:z.load,parts:z.parts,T:a[ui.k],mx:Math.max(...a),mn:Math.min(...a),P:z.P,hcap:z.hcap,heads:z.heads};}
+function roomStats(r,mode){const md=M?.[mode],Z=zoneOf(r);if(!md||!Z||!Z.cond)return null;const z=zStat(md,Z),a=z.a;return {need:z.need,got:z.got,load:z.load,tload:z.tload,xout:z.xout,parts:z.parts,T:a[ui.k],mx:Math.max(...a),mn:Math.min(...a),P:z.P,hcap:z.hcap,heads:z.heads};}
 const RW=[0,4,7,11,13,15,19,21,25,30,40],RC=[0,11,19,30,38,49,60],RF=[0,11,19,30];
 const selA=(o,id,f,arr,cur,t='str')=>`<select id="f-${f.replace('.','-')}-${id}" data-o="${o}" data-id="${id}" data-f="${f}" data-t="${t}">${arr.map(([k,v])=>`<option value="${esc(k)}"${String(k)===String(cur??'')?' selected':''}>${esc(v)}</option>`).join('')}</select>`;
 function rList(list,house,cur){const a=[['',`House (R-${house})`],...list.map(v=>[v,v===0?'None (R-0)':v===13?'R-13 (2×4)':v===21?'R-21 (2×6)':`R-${v}`])];if(cur!=null&&!list.includes(cur))a.push([cur,`R-${cur}`]);return a;}
@@ -2073,7 +2084,7 @@ function pRoom(r){
   const f=floorOf(r.floorId),mode=ui.mode,c=roomStats(r,mode),cond=isCond(r),parts=zoneParts(r),multi=parts.length>1,main=roomById(zid(r))||r,pid=new Set(parts.map(p=>p.id));
   const regs=H.items.filter(i=>i.kind==='supply'&&pid.has(i.roomId)),rets=H.items.filter(i=>i.kind==='return'&&pid.has(i.roomId));
   let h=`<h2>${esc(r.name)}</h2><p class="sub">${esc(f.name)} · ${multi?`${parts.length} sections · ${num(sum(parts,p=>p.w*p.d))} sq ft · this one ${ft(r.w)} × ${ft(r.d)}`:`${ft(r.w)} × ${ft(r.d)} · ${num(r.w*r.d)} sq ft`} · ${ft(r.h)} ceiling${r.vault?', vaulted':''}</p>`;
-  if(c){const ratio=c.need>0?c.got/c.need:1;h+=`<div class="stats"><div class="stat"><b>${c.T.toFixed(1)}°</b><span>at ${hourLabel(ui.k)}</span></div>${c.heads.length?(()=>{const cv=c.hcap/Math.max(1,c.load);return `<div class="stat"><b class="${cv<0.9?'lo':cv>2?'hi':''}">${pct(cv)}</b><span>${num(c.hcap)} of ${num(c.load)} Btu/h from the mini-split</span></div>`;})():H.settings.system==='none'?'<div class="stat"><b>—</b><span>No mini-split here</span></div>':`<div class="stat"><b class="${ratio<0.88?'lo':ratio>1.45?'hi':''}">${c.need>5?pct(ratio):'—'}</b><span>${Math.round(c.got)} of ${Math.round(c.need)} cfm</span></div>`}<div class="stat"><b>${num(c.load)}</b><span>Btu/h ${mode==='cool'?'gain':'loss'}</span></div></div>
+  if(c){const ratio=c.need>0?c.got/c.need:1;h+=`<div class="stats"><div class="stat"><b>${c.T.toFixed(1)}°</b><span>at ${hourLabel(ui.k)}</span></div>${c.heads.length?(()=>{const cv=c.hcap/Math.max(1,c.tload);return `<div class="stat"><b class="${cv<0.9?'lo':cv>2?'hi':''}">${pct(cv)}</b><span>${num(c.hcap)} of ${num(c.tload)} Btu/h from the mini-split</span></div>`;})():H.settings.system==='none'?'<div class="stat"><b>—</b><span>No mini-split here</span></div>':`<div class="stat"><b class="${ratio<0.88?'lo':ratio>1.45?'hi':''}">${c.need>5?pct(ratio):'—'}</b><span>${Math.round(c.got)} of ${Math.round(c.need)} cfm</span></div>`}<div class="stat"><b>${num(c.load)}</b><span>Btu/h ${mode==='cool'?'gain':'loss'}</span></div></div>
     <p class="small">Over the ${mode==='cool'?'summer':'winter'} design day it ranges ${c.mn.toFixed(1)}–${c.mx.toFixed(1)}°F.${(()=>{const F=spotField(M?.[mode],zoneOf(r),ui.k);if(!F)return '';return F.mx-F.mn<1?' Right now it should be fairly even across the room, within about 1°F.':` Right now it likely runs from about ${F.mn.toFixed(1)}°F${F.cold?` near ${esc(F.cold)}`:''} to ${F.mx.toFixed(1)}°F${F.hot?` near ${esc(F.hot)}`:''}. That spread is an estimate from where heat comes in and goes out; the simulation itself gives the room one temperature.`;})()}${c.P>1?` With the door closed it’s pressurized to <b class="${c.P>3?'lo':''}">${c.P.toFixed(1)} Pa</b>${c.P>3?' (aim for under 3)':''}.`:''}</p>`;}
   h+=`<div class="stack-f" style="margin-top:14px">${fld('Name',inp('room',r.id,'name',r.name,'str'))}${fld('Room type',sel('room',r.id,'type',TYPES,r.type))}${H.floors.length>1?fld('Floor',sel('room',r.id,'floorId',Object.fromEntries(floorsSorted().map(f=>[f.id,f.name])),r.floorId)):''}
    ${multi?'<p class="small" style="margin:4px 0 -4px">This section</p>':''}<div class="g4">${fld('Width',inp('room',r.id,'w',ft(r.w).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Depth',inp('room',r.id,'d',ft(r.d).replace(/′ /,"'").replace('′',"'").replace('″','"'),'ft'))}${fld('Left (x)',inp('room',r.id,'x',+r.x.toFixed(2),'num','step="0.5"'))}${fld('Top (y)',inp('room',r.id,'y',+r.y.toFixed(2),'num','step="0.5"'))}</div>
@@ -2086,12 +2097,17 @@ function pRoom(r){
     if(c&&c.heads.length){const S=M[mode].sim;h+=`<h3>Mini-split</h3><div class="bars">${c.heads.map(it=>{const x=S.mini?.get(it.id),q=x?x.q[ui.k]:0,cp=x?x.cap[ui.k]:0;return `<div class="br"><span>${num(it.cap)} head</span><span class="bt"><i style="width:${clamp(q/Math.max(1,cp)*100,0,100)}%;background:var(--${mode})"></i></span><span>${num(q)}</span></div>`;}).join('')}</div>
       <p class="small" style="margin-top:8px">Btu/h it’s ${mode==='cool'?'cooling':'heating'} at ${hourLabel(ui.k)}, out of about ${num(sum(c.heads,it=>{const x=S.mini?.get(it.id);return x?x.cap[ui.k]:0;}))} it can make right now.</p>${pathsHtml(M[mode],zoneOf(r),ui.k)}`;}
     const xs=H.items.filter(i=>i.kind==='xfer'&&(pid.has(i.a.roomId)||pid.has(i.b.roomId)));
-    if(xs.length)h+=`<h3>Transfer ducts</h3><div class="plist">${xs.map(i=>{const out=pid.has(i.a.roomId),o=roomById(out?i.b.roomId:i.a.roomId);return `<button class="pbtn" data-act="selsec" data-id="${i.id}">${out?'To':'From'} ${esc(o?.name)}<span>${i.size}″${i.fan?` · ${i.fan} cfm fan`:' · passive'}</span></button>`;}).join('')}</div>`;
+    if(xs.length){const S=M[mode].sim,k=ui.k;
+      h+=`<h3>Transfer ducts at ${hourLabel(k)}</h3><div class="plist">${xs.map(i=>{const out=pid.has(i.a.roomId),o=roomById(out?i.b.roomId:i.a.roomId),f=S.fan?.get(i.id),fc=f?f.Q*f.on[k]:0,pc=S.xq?.get(i.id)?.[k]||0,q=S.xh?.get(i.id)?.[k]||0,ho=out?q:-q;
+        const air=[fc>1?`${Math.round(fc)} cfm ${out?'out':'in'} by fan`:'',pc>1?`${Math.round(pc)} cfm each way on its own`:''].filter(Boolean).join(', ')||'no air moving';
+        return `<button class="pbtn" data-act="selsec" data-id="${i.id}">${out?'To':'From'} ${esc(o?.name)}<span>${i.size}″${i.fan?` · ${i.fan} cfm fan${f?`, on ${pct(f.on[k])} of the hour`:''}`:' · passive'} · ${air} · ${Math.abs(ho)<20?'little heat':`${ho>0?'carries off':'brings in'} ${num(Math.abs(ho))} Btu/h of heat`}</span></button>`;}).join('')}</div>${c&&Math.abs(c.xout)>50?`<p class="small" style="margin-top:6px">On the design ${mode==='cool'?'afternoon':'night'} they ${(mode==='heat')===(c.xout>0)?'add':'take'} about ${num(Math.abs(c.xout))} Btu/h ${(mode==='heat')===(c.xout>0)?'to':'off'} what has to ${mode==='cool'?'cool':'heat'} this room, so it needs about ${num(c.tload)} in all.</p>`:''}`;}
     const AF=M[mode].AF;
     if(H.settings.system!=='none'||regs.length||rets.length){h+=`<h3>Air in and out</h3>`;
     h+=regs.length?`<div class="bars">${regs.map((it,i)=>{const g=AF.regMap.get(it.id);return `<div class="br"><span>Supply ${i+1} · ${supLabel(it)}</span><span class="bt"><i style="width:${clamp((g?.del||0)/Math.max(1,c?.need||1)*100,0,100)}%;background:var(--${mode})"></i></span><span>${Math.round(g?.del||0)} cfm</span></div>`;}).join('')}</div>${(()=>{if(H.settings.system==='none'||!M?.[mode])return '';const qs=regs.map(it=>regHeat(M[mode],it.id,ui.k)).filter(Boolean);if(!qs.length)return '';const run=sum(qs,q=>q.run),avg=sum(qs,q=>q.avg),loss=sum(qs,q=>q.loss);
       return `<p class="small" style="margin-top:6px">${qs[0].frac>0.02?`While running, the supplies ${mode==='cool'?'remove':'bring in'} about ${num(run)} Btu/h${loss>50?`, after losing ${num(loss)} in the ducts`:''}. `:''}Averaged over the hour, counting off time: ${num(avg)} Btu/h${c&&c.load>50?`, against the ${num(c.load)} the room needs at its design peak`:''}.</p>`;})()}`:'<p class="small">No supply registers yet.</p>';
     let nx=null;for(const p of parts){const q=AF.next.get(p.id);if(q&&q.e.kind!=='join'){nx=q;break;}}
+    if(xs.length){const S=M[mode].sim,k=ui.k;let fi=0,fo=0,pa=0;for(const i of xs){const f=S.fan?.get(i.id),fc=f?f.Q*f.on[k]:0;if(pid.has(i.a.roomId))fo+=fc;else fi+=fc;pa+=S.xq?.get(i.id)?.[k]||0;}
+      if(fi+fo+pa>1)h+=`<p class="small" style="margin-top:8px">Transfer ducts at ${hourLabel(k)}: ${[fi>1?`${Math.round(fi)} cfm in`:'',fo>1?`${Math.round(fo)} cfm out`:'',pa>1?`${Math.round(pa)} cfm each way on their own`:''].filter(Boolean).join(', ')}.${fo>fi+20?' The same air has to come back through doors, stairs or a return.':''}</p>`;}
     h+=`<p class="small" style="margin-top:8px">${rets.length?`Air leaves through ${rets.length>1?'its returns':'its return'}.`:nx?`Air leaves through the ${nx.e.kind==='stair'?'stairs':nx.e.kind==='opening'?'opening':nx.e.closed?'closed door (under the gap)':'open door'} to ${esc(roomById(nx.to)?.name)}.`:'Air has no way back to a return.'}</p>`;}}
   h+=`<div class="btns">${cond?`${H.settings.system!=='none'?`<button class="btn" data-act="addSup" data-id="${r.id}">Add supply</button><button class="btn" data-act="addRet" data-id="${r.id}">Add return</button>`:''}<button class="btn" data-act="addMini" data-id="${r.id}">Add mini-split</button>`:''}<button class="btn" data-act="dup" data-id="${r.id}">Duplicate</button><button class="btn" data-act="rot" data-id="${r.id}">Rotate 90°</button><button class="btn" data-act="mir" data-id="${r.id}">Mirror</button><button class="btn dz" data-act="del" data-id="${r.id}">${multi?'Delete section':'Delete room'}</button></div>`;
   return h;
@@ -2133,7 +2149,9 @@ function pItem(it){
   else if(it.kind==='xfer'){const ra=roomById(it.a.roomId),rb=roomById(it.b.roomId),ff=M?.fans?.get(it.id);
     const avg=m2=>{const S=M?.[m2]?.sim;if(!S)return 0;const f=S.fan?.get(it.id);if(f)return f.Q*sum([...f.on])/f.on.length;const q=S.xq?.get(it.id);return q?sum([...q])/q.length:0;};
     h=`<h2>Transfer duct</h2><p class="sub">${esc(ra.name)} (${esc(floorOf(ra.floorId)?.name)}) → ${esc(rb.name)} (${esc(floorOf(rb.floorId)?.name)})</p>
-    <div class="stats"><div class="stat"><b style="color:var(--cool)">${Math.round(avg('cool'))}</b><span>cfm on average in summer</span></div><div class="stat"><b style="color:var(--heat)">${Math.round(avg('heat'))}</b><span>cfm on average in winter</span></div><div class="stat"><b class="${ff&&ff.dp>3?'lo':''}">${it.fan>0&&ff?ff.dp.toFixed(1):'—'}</b><span>Pa it builds in ${esc(rb.name)}</span></div></div>
+    ${(()=>{const S=md?.sim;if(!S)return '';const at=k=>{const f=S.fan?.get(it.id);return {q:S.xh?.get(it.id)?.[k]||0,fc:f?f.Q*f.on[k]:0,pc:S.xq?.get(it.id)?.[k]||0,on:f?f.on[k]:null};},n=at(ui.k),dk=mode==='cool'?(md.loads[rb.id]?.k??96):36,d=at(dk),wd=v=>v>=0?`into ${esc(rb.name)}`:`out of ${esc(rb.name)}`;
+      return `<div class="stats"><div class="stat"><b style="color:var(--${mode})">${Math.round(n.fc+n.pc)}</b><span>cfm at ${hourLabel(ui.k)}${n.on!=null?`, fan on ${pct(n.on)}`:''}</span></div><div class="stat"><b style="color:var(--${mode})">${num(Math.abs(n.q))}</b><span>Btu/h of heat ${wd(n.q)}</span></div><div class="stat"><b class="${ff&&ff.dp>3?'lo':''}">${it.fan>0&&ff?ff.dp.toFixed(1):'—'}</b><span>Pa it builds in ${esc(rb.name)}</span></div></div>
+      <p class="small" style="margin-top:6px">On the design ${mode==='cool'?'afternoon':'night'} it moves about ${num(Math.abs(d.q))} Btu/h of heat ${wd(d.q)}${d.on!=null?` with the fan on ${pct(d.on)} of that hour`:''}. ${Math.abs(d.q)>20?(()=>{const hp=(mode==='heat')===(d.q>=0),a2=hp?rb:ra,b2=hp?ra:rb;return ` The planner takes that off what ${esc(a2.name)} needs and adds it to what ${esc(b2.name)} has to make up.`;})():''} Over the whole day it averages about ${Math.round(avg(mode))} cfm.</p>`;})()}
     <div class="stack-f" style="margin-top:14px"><div class="g2">${fld('Duct size',sel('item',it.id,'size',Object.fromEntries(XSIZES.map(x=>[x,`${x}″ round`])),it.size,'int'))}${fld('Booster fan',sel('item',it.id,'fan',Object.fromEntries(XFANS.map(c=>[c,c?`${c} cfm`:'None (passive)'])),it.fan,'int'))}</div>
     ${it.fan>0?fld('Fan runs',sel('item',it.id,'run',XRUN,it.run)):''}</div>
     <div class="btns"><button class="btn" data-act="xrev" data-id="${it.id}">Reverse direction</button></div>
